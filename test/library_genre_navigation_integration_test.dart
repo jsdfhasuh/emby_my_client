@@ -404,6 +404,8 @@ void _registerIsolatedPlayerTests() {
       'isolated media_kit player test: $testName',
       () => _runIsolatedPlayerTest(testName),
       skip: Platform.isWindows,
+      // The child has a three-minute timeout and up to ten seconds to exit.
+      timeout: const Timeout(Duration(minutes: 4)),
     );
   }
 }
