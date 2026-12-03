@@ -478,6 +478,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _playbackBackend = PlayerPlaybackBackend(
       engine: MediaKitPlaybackEngine(player),
       buildVideo: (fit) => ConfiguredPlaybackVideo(
+        // The video widget subscribes to player dimensions when it mounts.
+        key: ObjectKey(videoController),
         controller: videoController,
         fit: fit,
         settings: _settings,
@@ -2312,7 +2314,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             _showSkipIntro = false;
             _autoNextCancelled = false;
             _nextCountdown = null;
-            _controlsVisible = true;
+            _controlsVisible = !_pipController.isActive;
             _horizontalScrubSession?.cancel();
             _horizontalScrubSession = null;
             _seeking = false;
@@ -3415,7 +3417,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    final side = _playerSidePanel;
+    final inPictureInPicture = _pipController.isActive;
+    final side = inPictureInPicture ? null : _playerSidePanel;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -3499,132 +3502,137 @@ class _PlayerScreenState extends State<PlayerScreen>
                               ),
                             ),
                           ),
-                          if (_buffering && _error == null) _buildBuffering(),
-                          if (_error != null) _buildError(),
-                          IgnorePointer(
-                            ignoring: !_controlsVisible || _error != null,
-                            child: AnimatedOpacity(
-                              opacity: _controlsVisible && _error == null
-                                  ? 1
-                                  : 0,
-                              duration: const Duration(milliseconds: 180),
-                              child: _buildControls(),
-                            ),
-                          ),
-                          if ((_horizontalScrubSession != null ||
-                                  _timelineScrubbing) &&
-                              _trickplayPreviewEnabled)
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: _timelineScrubbing ? 108 : 0,
-                              child: _buildHorizontalSeekOverlay(),
-                            ),
-                          if (_verticalDragValue != null)
-                            _buildVerticalGestureOverlay(),
-                          if (_viewport.isZoomed &&
-                              _controlsVisible &&
-                              !_controlsLocked &&
-                              _error == null &&
-                              side == null &&
-                              !_videoViewport.isEmpty)
-                            _buildZoomMap(),
-                          if (_showStats && _playbackController?.state != null)
-                            Positioned(
-                              left: 12,
-                              top: 64,
-                              child: PlayerStatsOverlay(
-                                state: _playbackController!.state,
-                                engine: _nativeEngine,
-                                partLabel: _multipart == null
-                                    ? null
-                                    : _multipart!.single
-                                    ? '单文件'
-                                    : 'Part ${_multipart!.index + 1}/${_multipart!.queue.length}',
+                          if (!inPictureInPicture) ...[
+                            if (_buffering && _error == null) _buildBuffering(),
+                            if (_error != null) _buildError(),
+                            IgnorePointer(
+                              ignoring: !_controlsVisible || _error != null,
+                              child: AnimatedOpacity(
+                                opacity: _controlsVisible && _error == null
+                                    ? 1
+                                    : 0,
+                                duration: const Duration(milliseconds: 180),
+                                child: _buildControls(),
                               ),
                             ),
-                          if (_heldRate case final rate?)
-                            Positioned(
-                              top: 48,
-                              left: 0,
-                              right: 0,
-                              child: IgnorePointer(
-                                child: Center(
-                                  child: Chip(
-                                    label: Text('${rate.toStringAsFixed(1)}×'),
-                                  ),
+                            if ((_horizontalScrubSession != null ||
+                                    _timelineScrubbing) &&
+                                _trickplayPreviewEnabled)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: _timelineScrubbing ? 108 : 0,
+                                child: _buildHorizontalSeekOverlay(),
+                              ),
+                            if (_verticalDragValue != null)
+                              _buildVerticalGestureOverlay(),
+                            if (_viewport.isZoomed &&
+                                _controlsVisible &&
+                                !_controlsLocked &&
+                                _error == null &&
+                                side == null &&
+                                !_videoViewport.isEmpty)
+                              _buildZoomMap(),
+                            if (_showStats &&
+                                _playbackController?.state != null)
+                              Positioned(
+                                left: 12,
+                                top: 64,
+                                child: PlayerStatsOverlay(
+                                  state: _playbackController!.state,
+                                  engine: _nativeEngine,
+                                  partLabel: _multipart == null
+                                      ? null
+                                      : _multipart!.single
+                                      ? '单文件'
+                                      : 'Part ${_multipart!.index + 1}/${_multipart!.queue.length}',
                                 ),
                               ),
-                            ),
-                          if (_tapSeekTotal != 0)
-                            Align(
-                              alignment: Alignment(
-                                _tapSeekTotal < 0 ? -.62 : .62,
-                                0,
-                              ),
-                              child: IgnorePointer(
-                                child: TweenAnimationBuilder<double>(
-                                  key: ValueKey(_tapSeekTotal),
-                                  duration: const Duration(milliseconds: 550),
-                                  tween: Tween(begin: 1, end: 0),
-                                  builder: (_, value, child) =>
-                                      Opacity(opacity: value, child: child),
-                                  child: Chip(
-                                    avatar: Icon(
-                                      _tapSeekTotal < 0
-                                          ? Icons.fast_rewind
-                                          : Icons.fast_forward,
-                                    ),
-                                    label: Text(
-                                      '${_tapSeekTotal > 0 ? '+' : ''}$_tapSeekTotal 秒',
+                            if (_heldRate case final rate?)
+                              Positioned(
+                                top: 48,
+                                left: 0,
+                                right: 0,
+                                child: IgnorePointer(
+                                  child: Center(
+                                    child: Chip(
+                                      label: Text(
+                                        '${rate.toStringAsFixed(1)}×',
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          if (_syncSubtitles != null) _buildSyncStepper(),
-                          if (_showSkipIntro && !_controlsLocked)
-                            Positioned(
-                              right: 22,
-                              bottom: 92,
-                              child: FilledButton.icon(
-                                onPressed: _skipIntro,
-                                icon: const Icon(Icons.skip_next),
-                                label: const Text('跳过片头'),
-                              ),
-                            ),
-                          if (_nextCountdown != null && !_controlsLocked)
-                            _buildNextEpisodeCountdown(),
-                          if (_canSkipCredits && !_controlsLocked)
-                            Positioned(
-                              right: 22,
-                              bottom: 124,
-                              child: OutlinedButton(
-                                onPressed: () {
-                                  final end = _chapterMarker(
-                                    'creditsend',
-                                  )!.position;
-                                  unawaited(
-                                    _seekAbsolute(
-                                      end,
-                                      source: SeekSource.controls,
+                            if (_tapSeekTotal != 0)
+                              Align(
+                                alignment: Alignment(
+                                  _tapSeekTotal < 0 ? -.62 : .62,
+                                  0,
+                                ),
+                                child: IgnorePointer(
+                                  child: TweenAnimationBuilder<double>(
+                                    key: ValueKey(_tapSeekTotal),
+                                    duration: const Duration(milliseconds: 550),
+                                    tween: Tween(begin: 1, end: 0),
+                                    builder: (_, value, child) =>
+                                        Opacity(opacity: value, child: child),
+                                    child: Chip(
+                                      avatar: Icon(
+                                        _tapSeekTotal < 0
+                                            ? Icons.fast_rewind
+                                            : Icons.fast_forward,
+                                      ),
+                                      label: Text(
+                                        '${_tapSeekTotal > 0 ? '+' : ''}$_tapSeekTotal 秒',
+                                      ),
                                     ),
-                                  );
-                                },
-                                child: const Text('跳过片尾'),
+                                  ),
+                                ),
                               ),
-                            ),
-                          if (_playbackController
-                                      ?.state
-                                      .subtitleSelectionStatus ==
-                                  SubtitleSelectionStatus.failed &&
-                              !_controlsLocked)
-                            Positioned(
-                              top: 56,
-                              left: 16,
-                              right: 16,
-                              child: _buildSubtitleRecovery(),
-                            ),
+                            if (_syncSubtitles != null) _buildSyncStepper(),
+                            if (_showSkipIntro && !_controlsLocked)
+                              Positioned(
+                                right: 22,
+                                bottom: 92,
+                                child: FilledButton.icon(
+                                  onPressed: _skipIntro,
+                                  icon: const Icon(Icons.skip_next),
+                                  label: const Text('跳过片头'),
+                                ),
+                              ),
+                            if (_nextCountdown != null && !_controlsLocked)
+                              _buildNextEpisodeCountdown(),
+                            if (_canSkipCredits && !_controlsLocked)
+                              Positioned(
+                                right: 22,
+                                bottom: 124,
+                                child: OutlinedButton(
+                                  onPressed: () {
+                                    final end = _chapterMarker(
+                                      'creditsend',
+                                    )!.position;
+                                    unawaited(
+                                      _seekAbsolute(
+                                        end,
+                                        source: SeekSource.controls,
+                                      ),
+                                    );
+                                  },
+                                  child: const Text('跳过片尾'),
+                                ),
+                              ),
+                            if (_playbackController
+                                        ?.state
+                                        .subtitleSelectionStatus ==
+                                    SubtitleSelectionStatus.failed &&
+                                !_controlsLocked)
+                              Positioned(
+                                top: 56,
+                                left: 16,
+                                right: 16,
+                                child: _buildSubtitleRecovery(),
+                              ),
+                          ],
                         ],
                       ),
                     );
