@@ -645,10 +645,13 @@ Future<void> _options() async {
     () => _elements((w) => w is BottomSheet).isNotEmpty,
     'options sheet open',
   );
-  await _tapText('字幕');
+  Element? subtitleTab() => _elements(
+    (widget) => widget is Tab && widget.text == '字幕',
+  ).where((element) => ModalRoute.of(element)?.isCurrent == true).firstOrNull;
+  await _tapElement(subtitleTab);
   await _until(() {
-    final text = _elements((w) => w is Text && w.data == '字幕').firstOrNull;
-    return text != null && DefaultTabController.maybeOf(text)?.index == 2;
+    final tab = subtitleTab();
+    return tab != null && DefaultTabController.maybeOf(tab)?.index == 2;
   }, 'subtitle tab selected');
 }
 
