@@ -104,6 +104,55 @@ void main() {
   );
 
   test(
+    'only syncs verified separate part progress, using its newest timestamp',
+    () async {
+      for (final (peerKey, serverTime, runtimeMatches, expected, pushes) in [
+        ('second-part', '2026-07-30T11:30:00Z', true, 200, true),
+        ('second-part', '2026-07-30T12:30:00Z', true, 100, false),
+        ('first-part', '2026-07-30T11:30:00Z', true, 200, false),
+        ('second-part', '2026-07-30T11:30:00Z', false, 200, false),
+      ]) {
+        final harness = await _SyncHarness.create(
+          serverUserData: {
+            'Key': 'first-part',
+            'ItemId': 'item-1',
+            'PlaybackPositionTicks': 100,
+            'LastPlayedDate': serverTime,
+          },
+          localPositionTicks: 200,
+          serverPartCount: 2,
+          peerKey: peerKey,
+          physicalRuntime: _fixtureRuntime + (runtimeMatches ? 0 : 10),
+        );
+        addTearDown(harness.dispose);
+
+        await harness.sync.sync();
+        final afterFirst = harness.requests.length;
+        expect((await harness.sync.sync(includeDeferred: true)).synced, 0);
+        expect(harness.requests, hasLength(afterFirst));
+        final saved = await harness.repository.loadProgress(_scope, 'item-1');
+        expect(saved?.positionTicks, expected);
+        expect(
+          saved?.syncStatus,
+          peerKey == 'second-part' && runtimeMatches ? 'synced' : 'local',
+        );
+        final writes = harness.requests
+            .where((request) => request.method != 'GET')
+            .toList();
+        if (pushes) {
+          expect(writes.single.path, '/Sessions/Playing/Stopped');
+          final report = writes.single.data as Map<String, dynamic>;
+          expect(report['ItemId'], 'item-1');
+          expect(report['MediaSourceId'], 'source-1');
+          expect(report['PositionTicks'], 200);
+        } else {
+          expect(writes, isEmpty);
+        }
+      }
+    },
+  );
+
+  test(
     'applies a bounded retry time when server state cannot be read',
     () async {
       final now = DateTime.utc(2026, 7, 30, 12);
@@ -208,6 +257,8 @@ class _SyncHarness {
     required Map<String, dynamic> serverUserData,
     required int localPositionTicks,
     int? serverPartCount,
+    String? peerKey,
+    int physicalRuntime = _fixtureRuntime,
     bool localPlayed = false,
     DateTime? now,
     bool failServerRead = false,
@@ -229,6 +280,23 @@ class _SyncHarness {
       'BackdropImageTags': <dynamic>[],
       'Genres': <dynamic>[],
       'UserData': serverUserData,
+      if (peerKey != null) ...{
+        'Path': '/fixture/first.mkv',
+        'MediaSources': [
+          {
+            'Id': 'source-1',
+            'ItemId': 'item-1',
+            'RunTimeTicks': physicalRuntime,
+          },
+        ],
+      },
+    };
+    final peer = {
+      'Id': 'item-2',
+      'Name': 'Second file',
+      'Type': 'Movie',
+      'Path': '/fixture/second.mkv',
+      'UserData': {'Key': peerKey, 'ItemId': 'item-2'},
     };
     var remainingServerReadFailures = serverReadFailures;
     final dio = Dio()
@@ -259,9 +327,18 @@ class _SyncHarness {
                   statusCode: 200,
                   data: switch (options.path) {
                     '/Users/user-1/Items/item-1' => item,
-                    '/Videos/item-1/AdditionalParts' => {'Items': []},
+                    '/Videos/item-1/AdditionalParts' => {
+                      'Items': [if (peerKey != null) peer],
+                    },
                     _ => {
-                      'Items': [item],
+                      'Items': [
+                        item,
+                        if (peerKey != null &&
+                            (options.queryParameters['Ids'] as String?)
+                                    ?.contains('item-2') ==
+                                true)
+                          peer,
+                      ],
                     },
                   },
                 ),
@@ -338,10 +415,13 @@ DownloadTaskRecord _task(DateTime timestamp) => DownloadTaskRecord(
     name: 'Offline Test',
     itemType: 'Movie',
     mediaStreams: const [],
+    runTimeTicks: _fixtureRuntime,
   ),
   createdAt: timestamp,
   updatedAt: timestamp,
 );
+
+const _fixtureRuntime = 6000000000;
 
 const _scope = ServerScope(serverId: 'server-1', userId: 'user-1');
 

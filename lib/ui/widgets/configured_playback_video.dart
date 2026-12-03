@@ -31,6 +31,8 @@ class ConfiguredPlaybackVideo extends StatelessWidget {
         controller: controller,
         fit: fit,
         controls: NoVideoControls,
+        pauseUponEnteringBackgroundMode: false,
+        resumeUponEnteringForegroundMode: false,
         subtitleViewConfiguration: const SubtitleViewConfiguration(
           visible: false,
         ),

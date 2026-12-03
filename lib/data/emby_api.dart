@@ -159,6 +159,8 @@ class EmbyApi {
   final BrowseCacheState browseState = BrowseCacheState();
   final Map<String, int> _browseRequestVersions = {};
   final Map<String, MultipartMedia> _knownMultipart = {};
+  final _verifiedOfflinePartEvidence = <String, int>{};
+  final _offlineProgressRechecks = <String>{};
   late final multipartHistory = MultipartHistory(scope);
   final Map<String, Future<MultipartMedia>> _multipartRequests = {};
   final String _deviceName;
@@ -1205,6 +1207,38 @@ class EmbyApi {
     return {for (final item in page.items) item.id: item};
   }
 
+  Future<Map<String, EmbyItem>> getMultipartUserData(
+    MultipartMedia media,
+  ) async {
+    final items = await getOfflineSyncItems(media.parts.map((part) => part.id));
+    if (!_disposed && media.hasIndependentUserData(items)) {
+      for (final part in media.parts) {
+        final item = items[part.id]!;
+        final data = item.userData;
+        final evidence = Object.hash(
+          data.dataKey,
+          data.lastPlayedDate,
+          data.playedState,
+          data.playbackPositionTicks,
+          Object.hashAll(
+            item.mediaSources.map((source) => (source.id, source.runTimeTicks)),
+          ),
+        );
+        if (_verifiedOfflinePartEvidence[part.id] != evidence) {
+          _verifiedOfflinePartEvidence[part.id] = evidence;
+          _offlineProgressRechecks.add(part.id);
+        }
+      }
+    }
+    return items;
+  }
+
+  Set<String> takeOfflineProgressRechecks() {
+    final pending = Set.of(_offlineProgressRechecks);
+    _offlineProgressRechecks.clear();
+    return pending;
+  }
+
   Future<void> rememberMultipartSelection(
     MultipartSelection selection, {
     required Duration position,
@@ -1220,23 +1254,34 @@ class EmbyApi {
         version != null &&
         !selection.media.incomplete) {
       final previous = await multipartHistory.get(selection.media.root.id);
-      var keepLocal = previous?.localPosition != null &&
-          previous?.partId == selection.current.id && previous?.sourceId == version;
+      var keepLocal =
+          previous?.localPosition != null &&
+          previous?.partId == selection.current.id &&
+          previous?.sourceId == version;
       try {
-        final files = await getOfflineSyncItems(
-          selection.media.parts.map((part) => part.id),
+        final files = await getMultipartUserData(
+          selection.media,
         ).timeout(const Duration(seconds: 2));
         final current = files[selection.current.id];
         if (current != null) {
           final sources = selection.media.sourcesFor(selection.current);
-          final versionAvailable = current.mediaSources.isEmpty ||
-              sources.filter(current.mediaSources).any((source) => source.id == version);
+          final versionAvailable =
+              current.mediaSources.isEmpty ||
+              sources
+                  .filter(current.mediaSources)
+                  .any((source) => source.id == version);
           final date = current.userData.lastPlayedDate;
-          final shared = date != null && current.resumePosition > Duration.zero &&
-              files.values.any((other) => other.id != current.id &&
-                  other.userData.lastPlayedDate == date &&
-                  other.resumePosition == current.resumePosition);
-          keepLocal = current.canPlay && versionAvailable && (keepLocal || shared);
+          final shared =
+              date != null &&
+              current.resumePosition > Duration.zero &&
+              files.values.any(
+                (other) =>
+                    other.id != current.id &&
+                    other.userData.lastPlayedDate == date &&
+                    other.resumePosition == current.resumePosition,
+              );
+          keepLocal =
+              current.canPlay && versionAvailable && (keepLocal || shared);
         }
       } on EmbyApiException catch (error) {
         if (error.isAuthenticationFailure || error.statusCode == 404) {

@@ -51,11 +51,16 @@ class OfflineProgressSync {
     required bool includeDeferred,
   }) async {
     final startedAt = _now().toUtc();
-    final pending = await _store.listPendingProgress(
+    final pending = (await _store.listPendingProgress(
       scope,
       now: startedAt,
       includeDeferred: includeDeferred,
-    );
+    )).toList();
+    final pendingIds = pending.map((record) => record.itemId).toSet();
+    for (final id in api.takeOfflineProgressRechecks().difference(pendingIds)) {
+      final record = await _store.loadProgress(scope, id);
+      if (record?.syncStatus == 'local') pending.add(record!);
+    }
     if (pending.isEmpty) {
       return const OfflineProgressSyncResult(
         synced: 0,
@@ -67,6 +72,11 @@ class OfflineProgressSync {
       for (final item in await _store.listOfflineItems(scope))
         item.itemId: item,
     };
+    final knownRoots = {
+      for (final entry in (await api.multipartHistory.entries()).reversed)
+        for (final partId in entry.relatedPartIds) partId: entry.rootId,
+    };
+    final groupStates = <String, Future<Map<String, EmbyItem>>>{};
     late final Map<String, EmbyItem> serverItems;
     try {
       serverItems = await api.getOfflineSyncItems(
@@ -122,26 +132,29 @@ class OfflineProgressSync {
       try {
         final serverItem = serverItems[record.itemId];
         final known = api.knownMultipart(record.itemId);
+        final rememberedRoot = knownRoots[record.itemId];
         if (serverItem == null ||
             known?.isMultipart == true ||
+            rememberedRoot != null ||
             hasMultipartDiscoveryHint(serverItem) ||
+            hasNumberedMultipartPath(serverItem) ||
             (serverItem.mediaSources.isNotEmpty &&
                 !serverItem.mediaSources.any(
                   (source) => source.id == media.mediaSourceId,
                 ))) {
-          if (serverItem != null) {
-            final verified = await api.findMultipartMedia(
-              serverItem,
-              refresh: true,
-            );
-            if (verified.retryable) {
-              throw const MultipartLookupUnavailable(retryable: true);
-            }
-          }
-          // Part/version timelines without server evidence stay on the downloaded file.
+          final verified = serverItem == null
+              ? null
+              : await _verifyMultipartRecord(
+                  serverItem,
+                  media,
+                  record,
+                  rememberedRoot: rememberedRoot,
+                  groupStates: groupStates,
+                );
           if (await _saveIfUnchanged(
             syncing,
-            record.copyWith(syncStatus: 'local', clearRetryAfter: true),
+            verified ??
+                record.copyWith(syncStatus: 'local', clearRetryAfter: true),
           )) {
             synced++;
           } else {
@@ -179,15 +192,7 @@ class OfflineProgressSync {
           }
           continue;
         }
-        if (record.played) {
-          await api.userData.setPlayed(record.itemId, played: true);
-        } else if (record.positionTicks > 0) {
-          await api.reportOfflineProgress(
-            itemId: record.itemId,
-            mediaSourceId: media.mediaSourceId,
-            positionTicks: record.positionTicks,
-          );
-        }
+        await _writeProgress(record, media);
         if (await _saveIfUnchanged(
           syncing,
           record.copyWith(syncStatus: 'synced', clearRetryAfter: true),
@@ -215,6 +220,104 @@ class OfflineProgressSync {
       failed: failed,
       superseded: superseded,
     );
+  }
+
+  Future<OfflineProgressRecord?> _verifyMultipartRecord(
+    EmbyItem serverItem,
+    OfflineMediaItem download,
+    OfflineProgressRecord record, {
+    required String? rememberedRoot,
+    required Map<String, Future<Map<String, EmbyItem>>> groupStates,
+  }) async {
+    var root = serverItem;
+    if (rememberedRoot != null &&
+        rememberedRoot != serverItem.id &&
+        api.knownMultipart(serverItem.id) == null) {
+      try {
+        root = await api.getItem(rememberedRoot);
+      } on EmbyApiException catch (error) {
+        if (error.isConnectionFailure ||
+            (error.statusCode ?? 0) >= 500 ||
+            error.statusCode == 429) {
+          rethrow;
+        }
+        return null;
+      }
+    }
+    final media = await api.findMultipartMedia(root, refresh: true);
+    if (media.retryable) {
+      throw const MultipartLookupUnavailable(retryable: true);
+    }
+    if (media.incomplete ||
+        !media.isMultipart ||
+        !media.parts.any((part) => part.id == record.itemId)) {
+      return null;
+    }
+    final states = await groupStates.putIfAbsent(
+      media.root.id,
+      () => api.getOfflineSyncItems(media.parts.map((part) => part.id)),
+    );
+    if (!media.hasIndependentUserData(states)) return null;
+
+    final physical = states[record.itemId]!;
+    final sources = media.sourcesFor(physical);
+    final selected = sources
+        .filter(physical.mediaSources)
+        .where((source) => source.id == download.mediaSourceId)
+        .singleOrNull;
+    final runtime = download.metadata.runTimeTicks ?? 0;
+    final server = physical.userData;
+    final remotePosition = server.isPlayed ? 0 : server.playbackPositionTicks;
+    if (selected == null ||
+        runtime <= 0 ||
+        sources.durationOf(selected).inMicroseconds != runtime ~/ 10 ||
+        record.positionTicks < 0 ||
+        record.positionTicks > runtime ||
+        remotePosition < 0 ||
+        remotePosition > runtime) {
+      return null;
+    }
+
+    final remoteDate = server.lastPlayedDate;
+    final synced = record.copyWith(syncStatus: 'synced', clearRetryAfter: true);
+    if (server.isPlayed == record.played &&
+        (record.played || remotePosition == record.positionTicks)) {
+      return synced;
+    }
+    if (server.isPlayed || remotePosition > 0 || remoteDate != null) {
+      if (remoteDate == null || remoteDate.isAtSameMomentAs(record.updatedAt)) {
+        return null;
+      }
+      if (remoteDate.isAfter(record.updatedAt)) {
+        return synced.copyWith(
+          positionTicks: remotePosition,
+          played: server.isPlayed,
+          updatedAt: remoteDate,
+        );
+      }
+    }
+    // Completing a downloaded first file cannot mark the logical title played.
+    if (record.itemId == media.root.id &&
+        (record.played || record.positionTicks >= runtime * .9)) {
+      return null;
+    }
+    await _writeProgress(record, download);
+    return synced;
+  }
+
+  Future<void> _writeProgress(
+    OfflineProgressRecord record,
+    OfflineMediaItem media,
+  ) async {
+    if (record.played) {
+      await api.userData.setPlayed(record.itemId, played: true);
+    } else if (record.positionTicks > 0) {
+      await api.reportOfflineProgress(
+        itemId: record.itemId,
+        mediaSourceId: media.mediaSourceId,
+        positionTicks: record.positionTicks,
+      );
+    }
   }
 
   Future<bool> _markFailedIfUnchanged(

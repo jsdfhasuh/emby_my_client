@@ -7,6 +7,74 @@ import 'support/progressive_fixture.dart';
 import 'support/subtitle_media_fixture.dart';
 
 void main() {
+  test(
+    'an imported SRT can be secondary without replacing the ASS primary',
+    () async {
+      MediaKit.ensureInitialized();
+      final folder = await Directory.systemTemp.createTemp(
+        'imported-subtitles-',
+      );
+      addTearDown(() => folder.delete(recursive: true));
+      final ass = await File('${folder.path}/primary.ass').writeAsString(r'''
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,24,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.20,0:00:05.00,Default,,0,0,0,,{\an8\pos(160,27)}ASS primary
+''');
+      final srt = File('test/fixtures/subtitles/external.srt').absolute;
+      final video = File('test/fixtures/subtitles/synthetic-pgs.mkv').absolute;
+      final player = Player(
+        configuration: const PlayerConfiguration(vo: 'null'),
+      );
+      final engine = MediaKitPlaybackEngine(player);
+      addTearDown(engine.dispose);
+      final native = player.platform as NativePlayer;
+      await native.setProperty('ao', 'null');
+      await native.setProperty('aid', 'no');
+      await native.setProperty('vid', 'auto');
+      await native.setProperty('demuxer', 'lavf');
+      await engine.open(video.uri, headers: const {}, play: false);
+      await _until(
+        () => player.state.tracks.subtitle.any((track) => track.codec != null),
+        stage: 'load subtitle import fixture',
+        player: player,
+        native: native,
+        failures: const [],
+      );
+      await engine.selectSubtitleTrack(null);
+      final primary = (await engine.importSubtitle(ass.path))!;
+      expect(primary.asPrimary, isTrue);
+      final imported = (await engine.importSubtitle(srt.path))!;
+      expect(imported.asPrimary, isFalse);
+      expect(imported.primaryIsAss, isTrue);
+      expect(await native.getProperty('current-tracks/sub/id'), primary.id);
+
+      final applied = await engine.setSubtitlePresentation(
+        nativeText: true,
+        preserveAss: true,
+        secondId: imported.id,
+      );
+      expect(applied?.secondaryId, imported.id);
+      expect(await native.getProperty('current-tracks/sub2/id'), imported.id);
+      expect(await native.getProperty('sub-ass-override'), 'no');
+      final duplicate = await engine.setSubtitlePresentation(
+        nativeText: true,
+        preserveAss: true,
+        secondId: primary.id,
+      );
+      expect(duplicate, (secondaryId: null, nativeText: true));
+      expect(await native.getProperty('current-tracks/sub/id'), primary.id);
+    },
+  );
+
   for (final http in [false, true]) {
     test('PGS and text rendering survive ${http ? 'HTTP' : 'file'} '
         'A B A, disable, seek and stop/reopen', () async {

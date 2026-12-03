@@ -85,7 +85,7 @@ abstract final class PlaybackSessionBootstrap {
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
     Duration? resumePosition,
-    bool playAfterReady = true,
+    bool Function()? playAfterReady,
   }) async {
     await controller.setPlaybackRate(playbackRate ?? settings.playbackRate);
     await controller.setAudioDelay(
@@ -106,7 +106,7 @@ abstract final class PlaybackSessionBootstrap {
       subtitleStreamIndex: subtitleStreamIndex,
       subtitleDisabled: subtitleDisabled,
       resumePosition: resumePosition,
-      playAfterReady: playAfterReady,
+      playAfterReady: playAfterReady?.call() ?? true,
     );
   }
 }

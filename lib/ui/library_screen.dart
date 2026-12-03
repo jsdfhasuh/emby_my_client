@@ -173,7 +173,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const MediaSkeleton(shelf: true);
         }
         if (snapshot.hasError) {
           return _FixedLibraryErrorState(onRetry: () => _refresh());

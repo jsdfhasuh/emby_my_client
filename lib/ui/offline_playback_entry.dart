@@ -3,6 +3,7 @@ import '../data/emby_api.dart';
 import '../downloads/download_service.dart';
 import '../downloads/download_models.dart';
 import '../models/emby_models.dart';
+import '../playback/playback_queue.dart';
 import 'player_screen.dart';
 
 /// Returns true when the offline action was handled (including a cache miss).
@@ -12,6 +13,7 @@ Future<bool> openCachedPlayback(
   required DownloadService? downloads,
   required EmbyItem item,
   bool requireLocal = false,
+  PlaybackQueue? onlineQueue,
 }) async {
   if (!api.isSessionActive) return true;
   if (api.browseState.authenticationRequired) {
@@ -56,11 +58,13 @@ Future<bool> openCachedPlayback(
     ).showSnackBar(const SnackBar(content: Text('此视频尚无可用的本地下载，联网后可播放')));
     return true;
   }
+  final queue = requireLocal || api.browseState.offline ? null : onlineQueue;
   await Navigator.of(context).push(
     MaterialPageRoute(
       builder: (_) => PlayerScreen(
         api: api,
-        item: playable.toEmbyItem(),
+        item: queue == null ? playable.toEmbyItem() : item,
+        queue: queue,
         offlineItem: playable,
         downloads: downloads,
       ),

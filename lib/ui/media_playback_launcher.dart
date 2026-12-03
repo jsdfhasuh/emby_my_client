@@ -114,6 +114,7 @@ Future<void> openMediaPlayback(
       api: api,
       downloads: downloads,
       item: item,
+      onlineQueue: queue,
     );
     if (cached || !context.mounted || !api.isSessionActive) return;
   }
@@ -174,11 +175,22 @@ Future<MultipartPlaybackChoice?> _multipartResume(
   }
 
   try {
-    final server = await api.getOfflineSyncItems(
-      media.parts.map((part) => part.id),
-    );
+    final server = await api.getMultipartUserData(media);
+    final reported = server[selection.current.id];
     final current =
-        server[selection.current.id] ?? await api.getItem(selection.current.id);
+        reported == null ||
+            (last.sourceId != null && reported.mediaSources.isEmpty)
+        ? await api.getItem(selection.current.id)
+        : reported;
+    if (current.id != selection.current.id ||
+        !current.canPlay ||
+        (last.sourceId != null &&
+            !allowed
+                .filter(current.mediaSources)
+                .any((source) => source.id == last.sourceId))) {
+      await api.multipartHistory.remove(media.root.id);
+      return null;
+    }
     final userData = current.userData;
     final date = userData.lastPlayedDate;
     final position = current.resumePosition;

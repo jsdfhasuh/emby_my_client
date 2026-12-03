@@ -23,6 +23,7 @@ import 'package:emby_my_client/playback/playback_session_reporter.dart';
 import 'package:emby_my_client/playback/playback_session_bootstrap.dart';
 import 'package:emby_my_client/playback/playback_settings.dart';
 import 'package:emby_my_client/playback/playback_state.dart';
+import 'package:emby_my_client/playback/sleep_timer_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/progressive_fixture.dart';
 
@@ -801,61 +802,90 @@ void main() {
     },
   );
 
-  test('shared online bootstrap applies settings and start options', () async {
-    final requests = <RequestOptions>[];
-    final api = _api(requests);
-    final engine = _FakeEngine();
-    engine.onOpen = (_) {
-      engineLater(
-        () => engine.durationController.add(const Duration(hours: 1)),
+  test(
+    'online bootstrap honors sleep expiry during asynchronous setup',
+    () async {
+      final requests = <RequestOptions>[];
+      final api = _api(requests);
+      final engine = _FakeEngine();
+      final configuring = Completer<void>();
+      final releaseSettings = Completer<void>();
+      engine.onRate = () {
+        if (!configuring.isCompleted) configuring.complete();
+        return releaseSettings.future;
+      };
+      engine.onOpen = (_) {
+        engineLater(
+          () => engine.durationController.add(const Duration(hours: 1)),
+        );
+      };
+      const settings = PlaybackSettings(
+        maxStreamingBitrate: 20000000,
+        playbackRate: 1.5,
+        audioDelayMilliseconds: 250,
+        subtitleDelayMilliseconds: -500,
+        subtitleFontSize: 52,
+        subtitleColor: 0xFFFFFF00,
+        subtitleOutlineColor: 0xFF404040,
+        subtitlePosition: 88,
       );
-    };
-    const settings = PlaybackSettings(
-      maxStreamingBitrate: 20000000,
-      playbackRate: 1.5,
-      audioDelayMilliseconds: 250,
-      subtitleDelayMilliseconds: -500,
-      subtitleFontSize: 52,
-      subtitleColor: 0xFFFFFF00,
-      subtitleOutlineColor: 0xFF404040,
-      subtitlePosition: 88,
-    );
-    final controller = PlaybackSessionBootstrap.createOnlineController(
-      api: api,
-      item: _plainItem,
-      engine: engine,
-      session: PlaybackItemSession.forTest('bootstrap-session'),
-      settings: settings,
-    );
+      final controller = PlaybackSessionBootstrap.createOnlineController(
+        api: api,
+        item: _plainItem,
+        engine: engine,
+        session: PlaybackItemSession.forTest('bootstrap-session'),
+        settings: settings,
+      );
 
-    await PlaybackSessionBootstrap.configureAndStart(
-      controller: controller,
-      settings: settings,
-      resumePosition: const Duration(minutes: 4),
-      playAfterReady: false,
-    );
+      var now = DateTime.utc(2026, 12, 3);
+      var pausedBySleep = false;
+      final sleep = SleepTimerController(
+        () => pausedBySleep = true,
+        now: () => now,
+      )..set(duration: const Duration(minutes: 15));
+      addTearDown(sleep.dispose);
+      final starting = PlaybackSessionBootstrap.configureAndStart(
+        controller: controller,
+        settings: settings,
+        resumePosition: const Duration(minutes: 4),
+        playAfterReady: () {
+          sleep.checkDeadline();
+          return !pausedBySleep;
+        },
+      );
+      await configuring.future;
+      now = now.add(const Duration(minutes: 15));
+      releaseSettings.complete();
+      await starting;
 
-    expect(engine.rateValues, isNotEmpty);
-    expect(engine.rateValues, everyElement(1.5));
-    expect(
-      engine.audioDelayValues,
-      everyElement(const Duration(milliseconds: 250)),
-    );
-    expect(
-      engine.subtitleDelayValues,
-      everyElement(const Duration(milliseconds: -500)),
-    );
-    expect(engine.subtitleStyleValues, isNotEmpty);
-    expect(engine.subtitleStyleValues.last, (52.0, 0xFFFFFF00, 0xFF404040, 88));
-    expect(engine.openPlayValues, [false]);
-    expect(engine.seekValues, [const Duration(minutes: 4)]);
-    expect(engine.playCalls, 0);
-    final playbackInfo = requests.singleWhere(
-      (request) => request.path.endsWith('/PlaybackInfo'),
-    );
-    expect((playbackInfo.data as Map)['MaxStreamingBitrate'], 20000000);
-    await controller.shutdown();
-  });
+      expect(pausedBySleep, isTrue);
+      expect(engine.rateValues, isNotEmpty);
+      expect(engine.rateValues, everyElement(1.5));
+      expect(
+        engine.audioDelayValues,
+        everyElement(const Duration(milliseconds: 250)),
+      );
+      expect(
+        engine.subtitleDelayValues,
+        everyElement(const Duration(milliseconds: -500)),
+      );
+      expect(engine.subtitleStyleValues, isNotEmpty);
+      expect(engine.subtitleStyleValues.last, (
+        52.0,
+        0xFFFFFF00,
+        0xFF404040,
+        88,
+      ));
+      expect(engine.openPlayValues, [false]);
+      expect(engine.seekValues, [const Duration(minutes: 4)]);
+      expect(engine.playCalls, 0);
+      final playbackInfo = requests.singleWhere(
+        (request) => request.path.endsWith('/PlaybackInfo'),
+      );
+      expect((playbackInfo.data as Map)['MaxStreamingBitrate'], 20000000);
+      await controller.shutdown();
+    },
+  );
 
   test(
     'applies the server-resolved default subtitle during initial DirectPlay',
@@ -3136,7 +3166,12 @@ class _FakeEngine
   }
 
   @override
-  Future<void> setRate(double rate) async => rateValues.add(rate);
+  Future<void> setRate(double rate) async {
+    rateValues.add(rate);
+    await onRate?.call();
+  }
+
+  Future<void> Function()? onRate;
 
   @override
   Future<void> setAudioDelay(Duration delay) async =>

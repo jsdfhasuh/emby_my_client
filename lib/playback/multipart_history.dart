@@ -100,10 +100,11 @@ class MultipartHistory {
               order: (item['order'] as List).whereType<String>().toList(
                 growable: false,
               ),
-              partIds: (item['parts'] as List?)?.whereType<String>().toList(
-                    growable: false,
-                  ) ??
-                  const [],
+              partIds: item['parts'] is List
+                  ? (item['parts'] as List).whereType<String>().toList(
+                      growable: false,
+                    )
+                  : const [],
               sourceId: item['source'] is String
                   ? item['source'] as String
                   : null,
@@ -130,21 +131,13 @@ class MultipartHistory {
     return (await _load()).where((item) => item.rootId == rootId).firstOrNull;
   }
 
-  Future<List<EmbyItem>> localCards() async {
-    return (await entries())
-        .map((entry) => entry.localCard)
-        .whereType<EmbyItem>()
-        .toList();
-  }
-
   Future<List<MultipartResumeSelection>> entries() async {
     await _updates;
     return _load();
   }
 
   Future<String?> rootForPart(String partId) async {
-    await _updates;
-    return (await _load())
+    return (await entries())
         .where((item) => item.relatedPartIds.contains(partId))
         .firstOrNull
         ?.rootId;
@@ -161,7 +154,9 @@ class MultipartHistory {
         mode: selection.mode,
         order: selection.queue.map((value) => value.id).toList(growable: false),
         partId: selection.current.id,
-        partIds: selection.media.parts.map((part) => part.id).toList(growable: false),
+        partIds: selection.media.parts
+            .map((part) => part.id)
+            .toList(growable: false),
         sourceId: sourceId,
         localPosition: observedSharedPosition,
         lastLocalUpdate: observedSharedPosition == null

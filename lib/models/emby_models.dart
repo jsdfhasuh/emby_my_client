@@ -60,6 +60,8 @@ class EmbyUserData {
     this.unplayedItemCount = 0,
     this.playCount = 0,
     this.lastPlayedDate,
+    this.dataKey,
+    this.dataItemId,
   }) : playedState = playedState ?? isPlayed;
 
   final int playbackPositionTicks;
@@ -70,6 +72,8 @@ class EmbyUserData {
   final int unplayedItemCount;
   final int playCount;
   final DateTime? lastPlayedDate;
+  final String? dataKey;
+  final String? dataItemId;
 
   factory EmbyUserData.fromJson(Map<String, dynamic> json) => EmbyUserData(
     playbackPositionTicks: _asInt(json['PlaybackPositionTicks']) ?? 0,
@@ -79,6 +83,8 @@ class EmbyUserData {
     unplayedItemCount: _asInt(json['UnplayedItemCount']) ?? 0,
     playCount: _asInt(json['PlayCount']) ?? 0,
     lastPlayedDate: DateTime.tryParse(json['LastPlayedDate']?.toString() ?? ''),
+    dataKey: json['Key']?.toString().trim(),
+    dataItemId: json['ItemId']?.toString(),
   );
 
   EmbyUserData copyWith({
@@ -97,6 +103,8 @@ class EmbyUserData {
     unplayedItemCount: unplayedItemCount ?? this.unplayedItemCount,
     playCount: playCount ?? this.playCount,
     lastPlayedDate: lastPlayedDate,
+    dataKey: dataKey,
+    dataItemId: dataItemId,
   );
 }
 

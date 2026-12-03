@@ -168,7 +168,7 @@ class MediaKitInlinePlaybackSession extends ChangeNotifier
       controller: _controller,
       settings: _settings,
       resumePosition: resumePosition,
-      playAfterReady: false,
+      playAfterReady: () => false,
     );
     _syncControllerState();
   }

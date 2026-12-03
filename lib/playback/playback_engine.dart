@@ -1106,7 +1106,7 @@ class MediaKitPlaybackEngine
     }
   }
 
-  Future<bool> setSubtitlePresentation({
+  Future<({String? secondaryId, bool nativeText})?> setSubtitlePresentation({
     required bool nativeText,
     required bool preserveAss,
     String? secondId,
@@ -1114,16 +1114,16 @@ class MediaKitPlaybackEngine
     double borderSize = 2,
   }) async {
     final native = player.platform;
-    if (_disposeStarted || native is! NativePlayer) return false;
+    if (_disposeStarted || native is! NativePlayer) return null;
+    ({String? secondaryId, bool nativeText})? applied;
     try {
       await _runNativeOperation(
         kind: PlaybackNativeOperationKind.propertyWrite,
         operation: () async {
-          final primary = await native.getProperty('sid');
-          final secondary = secondId == null || secondId == primary
-              ? 'no'
+          final primary = await _selectedSubtitleId(native);
+          final requested = primary == null || secondId == primary
+              ? null
               : secondId;
-          await native.setProperty('secondary-sid', secondary);
           await native.setProperty(
             'sub-ass-override',
             preserveAss ? 'no' : 'force',
@@ -1136,37 +1136,102 @@ class MediaKitPlaybackEngine
             'sub-border-size',
             borderSize.toStringAsFixed(1),
           );
-          final previous = _renderTextNatively;
-          _renderTextNatively = nativeText || secondary != 'no';
+          final previousSecondary = await _selectedSubtitleId(
+            native,
+            secondary: true,
+          );
+          final previousNativeText = _renderTextNatively;
           try {
+            await native.setProperty('secondary-sid', requested ?? 'no');
+            var secondary = await _selectedSubtitleId(native, secondary: true);
+            if (secondary != requested) {
+              await native.setProperty('secondary-sid', 'no');
+              secondary = await _selectedSubtitleId(native, secondary: true);
+            }
+            _renderTextNatively = nativeText || secondary != null;
             await _configureSubtitleRendering(_activeSubtitleCodec);
+            applied = (secondaryId: secondary, nativeText: _renderTextNatively);
           } catch (_) {
-            _renderTextNatively = previous;
-            await native.setProperty('secondary-sid', 'no');
+            _renderTextNatively = previousNativeText;
+            await native.setProperty(
+              'secondary-sid',
+              previousSecondary ?? 'no',
+            );
             rethrow;
           }
         },
       );
-      return true;
+      return applied;
     } catch (error) {
       SafeNativePropertyWriter._logFailure('subtitle presentation', error);
-      return false;
+      return null;
     }
   }
 
-  Future<bool> importSubtitle(String path) async {
+  Future<({String id, bool asPrimary, bool primaryIsAss})?> importSubtitle(
+    String path,
+  ) async {
     final native = player.platform;
-    if (_disposeStarted || native is! NativePlayer) return false;
+    if (_disposeStarted || native is! NativePlayer) return null;
+    ({String id, bool asPrimary, bool primaryIsAss})? added;
     try {
       await _runNativeOperation(
         kind: PlaybackNativeOperationKind.propertyWrite,
-        operation: () => native.command(['sub-add', path, 'select', '本地字幕']),
+        operation: () async {
+          final primary = await _selectedSubtitleId(native);
+          final before = await _nativeSubtitleTracks(native);
+          final primaryCodec = before[primary]?.toLowerCase();
+          await native.command(['sub-add', path, 'auto', '本地字幕']);
+          if (primary != null && await _selectedSubtitleId(native) != primary) {
+            await native.setProperty('sid', primary);
+          }
+          final tracks = await _nativeSubtitleTracks(native);
+          final id = tracks.keys
+              .where((id) => !before.containsKey(id))
+              .singleOrNull;
+          if (id == null) return;
+          if (primary == null) await native.setProperty('sid', id);
+          if (await _selectedSubtitleId(native) != (primary ?? id)) return;
+          if (primary == null) _activeSubtitleCodec = tracks[id];
+          added = (
+            id: id,
+            asPrimary: primary == null,
+            primaryIsAss: primaryCodec == 'ass' || primaryCodec == 'ssa',
+          );
+        },
       );
-      return true;
+      return added;
     } catch (error) {
       SafeNativePropertyWriter._logFailure('subtitle import', error);
-      return false;
+      return null;
     }
+  }
+
+  Future<String?> _selectedSubtitleId(
+    NativePlayer native, {
+    bool secondary = false,
+  }) async {
+    final property = 'current-tracks/${secondary ? 'sub2' : 'sub'}/id';
+    try {
+      final id = await native.getProperty(property);
+      return int.tryParse(id) == null ? null : id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, String?>> _nativeSubtitleTracks(
+    NativePlayer native,
+  ) async {
+    final tracks = await MediaKitNativePlaybackPropertyAccess(
+      native,
+    ).getNativeNode('track-list');
+    return {
+      if (tracks is List)
+        for (final track in tracks.whereType<Map>())
+          if (track['type'] == 'sub' && track['id'] != null)
+            '${track['id']}': track['codec']?.toString(),
+    };
   }
 
   Future<void> setAbLoop(Duration? start, Duration? end) => _writePresentation({

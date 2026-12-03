@@ -55,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<String, HomeLatestSection> _latestSections = {};
   List<EmbyItem> _nextUp = const [];
   List<EmbyItem> _localResume = const [];
+  Map<String, String> _localRoots = const {};
   bool _showSpotlight = true;
   int _spotlightIndex = 0;
   SharedPreferencesAsync get _homePreferences => SharedPreferencesAsync();
@@ -98,19 +99,29 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<HomeData> _loadHome(int generation) async {
+    final resume = _loadLocalResume(generation);
     final data = await widget.api.getHomeBase();
     if (mounted && generation == _loadGeneration) {
       unawaited(_loadLatestSections(data.views, generation));
       unawaited(_loadNextUp(generation));
-      unawaited(_loadLocalResume(generation));
     }
+    await resume;
     return data;
   }
 
   Future<void> _loadLocalResume(int generation) async {
-    final entries = await widget.api.multipartHistory.localCards();
+    final entries = await widget.api.multipartHistory.entries();
     if (mounted && generation == _loadGeneration) {
-      setState(() => _localResume = entries);
+      setState(() {
+        _localResume = entries
+            .map((entry) => entry.localCard)
+            .whereType<EmbyItem>()
+            .toList();
+        _localRoots = {
+          for (final entry in entries.reversed)
+            for (final partId in entry.relatedPartIds) partId: entry.rootId,
+        };
+      });
     }
   }
 
@@ -204,12 +215,22 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<EmbyItem> _resumeShelf(List<EmbyItem> entries) {
     final ids = <String>{};
+    String rootId(EmbyItem entry) =>
+        widget.api.knownMultipart(entry.id)?.root.id ??
+        _localRoots[entry.id] ??
+        entry.id;
+    final roots = {
+      for (final entry in entries)
+        if (rootId(entry) == entry.id) entry.id: entry,
+    };
     return [
       for (final entry in [..._localResume, ...entries])
-        if (ids.add(widget.api.knownMultipart(entry.id)?.root.id ?? entry.id))
+        if (ids.add(rootId(entry)))
           _localResume.any((local) => local.id == entry.id)
               ? entry
-              : widget.api.knownMultipart(entry.id)?.root ?? entry,
+              : roots[rootId(entry)] ??
+                    widget.api.knownMultipart(entry.id)?.root ??
+                    entry,
     ];
   }
 

@@ -20,9 +20,94 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'shared_preferences_async_test_backend.dart';
 import 'support/route_playback_engine.dart';
 
 void main() {
+  testWidgets('retains a confirmed C resume when Emby returns no rows', (
+    tester,
+  ) async {
+    final preferences = SharedPreferencesAsyncTestBackend.install();
+    addTearDown(preferences.restore);
+    final fixture = _MultipartFixture();
+    var shared = false;
+    final api = _api((options, handler) {
+      final Object response = options.path == '/Users/user-1/Items' && shared
+          ? {
+              'Items': [
+                for (final id in ['A', 'B', 'C'])
+                  {
+                    ...fixture.detail(id),
+                    'UserData': {
+                      'PlaybackPositionTicks': 1200000000,
+                      'LastPlayedDate': '2026-12-03T01:00:00Z',
+                    },
+                  },
+              ],
+            }
+          : fixture.response(options.path);
+      handler.resolve(_response(options, response));
+    });
+    addTearDown(api.dispose);
+    final root = EmbyItem.fromJson(fixture.detail('A'));
+    late final MultipartMedia media;
+    await tester.runAsync(() async {
+      media = await api.findMultipartMedia(root);
+      final selection = MultipartSelection(
+        media: media,
+        mode: MultipartMode.custom,
+        queue: [media.parts.last, media.root],
+      );
+      Future<void> remember(int minutes) => api.rememberMultipartSelection(
+        selection,
+        position: Duration(minutes: minutes),
+        duration: const Duration(minutes: 40),
+        version: 'source-C',
+      );
+
+      await remember(2);
+      expect((await api.multipartHistory.get('A'))?.localPosition, isNull);
+      shared = true;
+      await remember(2);
+      expect(
+        (await api.multipartHistory.get('A'))?.localPosition,
+        const Duration(minutes: 2),
+      );
+      shared = false;
+      await remember(4);
+      final retained = await api.multipartHistory.get('A');
+      expect(retained?.resolve(media)?.current.id, 'C');
+      expect(retained?.order, ['C', 'A']);
+      expect(retained?.localPosition, const Duration(minutes: 4));
+      expect(await api.multipartHistory.rootForPart('B'), 'A');
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FilledButton(
+              onPressed: () => openMediaPlayback(
+                context,
+                api: api,
+                item: root,
+                media: media,
+              ),
+              child: const Text('打开样片'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开样片'));
+    await _settleFixture(
+      tester,
+      () => find.text('本机续播 · 4:00').evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('本机续播 · 4:00'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test(
     'discovers A/B/C and negotiates only the selected physical file',
     () async {

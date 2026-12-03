@@ -17,6 +17,31 @@ class MultipartMedia {
   final bool retryable;
   bool get isMultipart => parts.length > 1 || incomplete;
 
+  bool hasIndependentUserData(Map<String, EmbyItem> items) {
+    if (incomplete || parts.length < 2) return false;
+    final keys = <String>{};
+    final updates = <(DateTime, int)>{};
+    for (final part in parts) {
+      final item = items[part.id];
+      if (item == null || !item.canPlay) return false;
+      final data = item.userData;
+      final key = data.dataKey;
+      if (key == null ||
+          key.isEmpty ||
+          !keys.add(key) ||
+          (data.dataItemId != null && data.dataItemId != part.id)) {
+        return false;
+      }
+      final date = data.lastPlayedDate;
+      if (date != null &&
+          data.playbackPositionTicks > 0 &&
+          !updates.add((date.toUtc(), data.playbackPositionTicks))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   PhysicalPlaybackSources sourcesFor(EmbyItem item) => PhysicalPlaybackSources(
     item,
     otherPartIds: {
@@ -133,6 +158,8 @@ bool hasMultipartDiscoveryHint(EmbyItem item) =>
           _grouping(source, item.id) &&
           _isNumberedSibling(item.path, source.path),
     );
+
+bool hasNumberedMultipartPath(EmbyItem item) => _partNumber(item.path) != null;
 
 /// Discovers only server-linked items. Paths are used to check the identity of
 /// a numbering sequence, never to search the library or infer IDs.

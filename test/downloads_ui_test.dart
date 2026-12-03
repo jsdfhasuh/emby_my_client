@@ -18,10 +18,12 @@ import 'package:emby_my_client/downloads/download_service.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/playback/cache/playback_cache_storage.dart';
 import 'package:emby_my_client/playback/cache/playback_cache_storage_scope.dart';
+import 'package:emby_my_client/playback/playback_queue.dart';
 import 'package:emby_my_client/playback/playback_settings_repository.dart';
 import 'package:emby_my_client/playback/playback_settings_scope.dart';
 import 'package:emby_my_client/ui/downloads/downloads_screen.dart';
 import 'package:emby_my_client/ui/item_detail_screen.dart';
+import 'package:emby_my_client/ui/media_playback_launcher.dart';
 import 'package:emby_my_client/ui/player_screen.dart';
 import 'package:emby_my_client/ui/player_playback_backend.dart';
 import 'package:emby_my_client/ui/widgets/playback_timeline.dart';
@@ -33,6 +35,88 @@ import 'support/route_playback_engine.dart';
 
 void main() {
   _subtitleRouteTests();
+
+  testWidgets('an online queue keeps its next item after a downloaded first', (
+    tester,
+  ) async {
+    late final _UiHarness harness;
+    await tester.runAsync(() async {
+      harness = await _UiHarness.create(withCompletedDownload: true);
+    });
+    final settings = PlaybackSettingsRepository(
+      storage: _RouteSettingsStorage(),
+    );
+    final logs = <String>[];
+    DiagnosticLog.instance.setTestSink(logs.add);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _flushRoute(tester);
+      await tester.runAsync(harness.dispose);
+      unawaited(settings.dispose());
+      DiagnosticLog.instance.setTestSink(null);
+    });
+    final engines = <RoutePlaybackEngine>[];
+    final queue = PlaybackQueue(
+      api: harness.api,
+      initialItems: [_item, EmbyItem.fromJson(_onlineSecond)],
+    );
+    await tester.pumpWidget(
+      PlayerPlaybackBackendScope(
+        create: () {
+          final engine = RoutePlaybackEngine();
+          engines.add(engine);
+          return PlayerPlaybackBackend(
+            engine: engine,
+            buildVideo: (_) => const ColoredBox(color: Colors.black),
+          );
+        },
+        child: PlaybackSettingsRepositoryScope(
+          repository: settings,
+          child: PlaybackCacheStorageScope(
+            storage: PlatformPlaybackCacheStorage(
+              rootResolver: () async => harness.directory,
+              freeBytesResolver: (_) async => 1000000000,
+            ),
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => FilledButton(
+                    onPressed: () => openMediaPlayback(
+                      context,
+                      api: harness.api,
+                      item: _item,
+                      downloads: harness.service,
+                      queue: queue,
+                    ),
+                    child: const Text('全部播放'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('全部播放'));
+    await _flushRoute(tester);
+    expect(tester.widget<PlayerScreen>(find.byType(PlayerScreen)).queue, queue);
+    expect(engines.single.openedUri?.scheme, 'file');
+    engines.first.positions.add(const Duration(minutes: 10));
+    engines.first.completion.add(true);
+    for (var attempt = 0; attempt < 5; attempt++) {
+      await _flushRoute(tester);
+      if (engines.length == 2 && engines.last.openedUri != null) break;
+    }
+    expect(engines, hasLength(2));
+    expect(
+      engines.last.openedUri?.path,
+      contains('/Videos/online-second/'),
+      reason: logs.reversed.take(20).join('\n'),
+    );
+    Navigator.of(tester.element(find.byType(PlayerScreen))).pop();
+    await _flushRoute(tester);
+  });
+
   testWidgets('stale browsing data does not block online playback', (
     tester,
   ) async {
@@ -954,11 +1038,18 @@ class _UiHarness {
               Response<dynamic>(
                 requestOptions: options,
                 statusCode: 200,
-                data:
-                    options.path.endsWith('/AdditionalParts') ||
-                        options.path.endsWith('/Similar')
-                    ? const {'Items': []}
-                    : _itemJson,
+                data: switch (options.path) {
+                  '/Users/user-1/Items/online-second' => _onlineSecond,
+                  '/Items/online-second/PlaybackInfo' => {
+                    'PlaySessionId': 'second-session',
+                    'MediaSources': _onlineSecond['MediaSources'],
+                  },
+                  final path
+                      when path.endsWith('/AdditionalParts') ||
+                          path.endsWith('/Similar') =>
+                    const {'Items': []},
+                  _ => _itemJson,
+                },
               ),
             );
           },
@@ -1161,6 +1252,25 @@ const _itemJson = <String, dynamic>{
       'Container': 'mkv',
       'Size': 12,
       'MediaStreams': <dynamic>[],
+    },
+  ],
+};
+
+const _onlineSecond = <String, dynamic>{
+  'Id': 'online-second',
+  'Name': 'Uncached second video',
+  'Type': 'Movie',
+  'MediaType': 'Video',
+  'RunTimeTicks': 600000000,
+  'MediaSources': [
+    {
+      'Id': 'source-2',
+      'Path': '/fixture/online-second.webm',
+      'Protocol': 'File',
+      'SupportsDirectPlay': true,
+      'SupportsDirectStream': true,
+      'DirectStreamUrl': '/Videos/online-second/stream.webm',
+      'Container': 'webm',
     },
   ],
 };

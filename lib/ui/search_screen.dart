@@ -616,10 +616,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 subtitle: Text('联网后可继续加载。'),
               ),
             ),
-          if (_results.any(_landscape))
-            _resultGrid(_results.where(_landscape).toList(), landscape: true),
-          if (_results.any((item) => !_landscape(item)))
-            _resultGrid(_results.where((item) => !_landscape(item)).toList()),
+          ..._mediaResultGrids(),
           SliverToBoxAdapter(child: _buildResultFooter()),
           if (_people.isNotEmpty) ...[
             const SliverToBoxAdapter(child: ListTile(title: Text('人物'))),
@@ -647,6 +644,19 @@ class _SearchScreenState extends State<SearchScreen> {
 
   bool _landscape(EmbyItem item) =>
       item.type == 'Episode' || item.type == 'Video';
+
+  Iterable<Widget> _mediaResultGrids() sync* {
+    var start = 0;
+    while (start < _results.length) {
+      final landscape = _landscape(_results[start]);
+      var end = start + 1;
+      while (end < _results.length && _landscape(_results[end]) == landscape) {
+        end++;
+      }
+      yield _resultGrid(_results.sublist(start, end), landscape: landscape);
+      start = end;
+    }
+  }
 
   Widget _resultGrid(List<EmbyItem> items, {bool landscape = false}) {
     final api = widget.api;

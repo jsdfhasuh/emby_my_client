@@ -243,6 +243,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   late final PlaybackQueue _queue;
   late EmbyItem _currentItem;
   late EmbyItem _logicalItem;
+  OfflineMediaItem? _currentOfflineItem;
+  bool get _hasOnlineContext =>
+      widget.offlineItem == null || widget.queue != null;
   MultipartSelection? _multipart;
   Duration? _initialPosition;
   Duration? _lastReadyPosition;
@@ -284,7 +287,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _showStats = false;
   bool _preserveAss = false;
   bool _nativeText = false;
-  bool _hasImportedSubtitle = false;
+  String? _importedPrimarySubtitle;
+  final _importedSubtitles = <String, String>{};
   int _subtitleBackground = 0;
   double _subtitleBorder = 2;
   String? _secondarySubtitle;
@@ -352,7 +356,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     WidgetsBinding.instance.addObserver(this);
     _logicalItem = widget.item;
     _multipart = widget.multipart;
-    _currentItem = _multipart?.current ?? _logicalItem;
+    _currentOfflineItem = widget.offlineItem;
+    _currentItem =
+        _currentOfflineItem?.toEmbyItem() ??
+        _multipart?.current ??
+        _logicalItem;
     _initialPosition = widget.initialPosition;
     _initialMediaSourceId = widget.initialMediaSourceId;
     _initialAudioStreamIndex = widget.initialAudioStreamIndex;
@@ -363,7 +371,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _sessionSubtitleSelection = widget.initialSubtitleStreamIndex;
     _itemSession = _playerSessionCoordinator.beginInitialItem();
     _queue = widget.queue ?? PlaybackQueue.single(widget.api, widget.item);
-    if (widget.offlineItem == null) {
+    if (_hasOnlineContext) {
       _realtimeSubscription = widget.api.realtime.events.listen((event) {
         if (event is EmbyPlaystateCommand) {
           unawaited(_handleRemotePlaystate(event));
@@ -511,7 +519,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _startCurrentItem() async {
-    final offlineItem = widget.offlineItem;
+    final offlineItem = _currentOfflineItem;
     final downloads = widget.downloads;
     late final PlaybackController controller;
     if (offlineItem != null && downloads != null) {
@@ -575,7 +583,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           ? null
           : subtitleSelection,
       subtitleDisabled: subtitleSelection == disabledSubtitleStreamIndex,
-      playAfterReady: !_pausedBySleep,
+      playAfterReady: () {
+        _sleep.checkDeadline();
+        return !_pausedBySleep;
+      },
     );
     if (!mounted || !identical(_playbackController, controller)) return;
     if (_nativeEngine case final native?) {
@@ -606,19 +617,20 @@ class _PlayerScreenState extends State<PlayerScreen>
     final next = clearSecondary ? null : secondary ?? _secondarySubtitle;
     final background = alpha ?? _subtitleBackground;
     final thickness = border ?? _subtitleBorder;
-    final visible = keep || next != null || _hasImportedSubtitle;
     final applied = await native.setSubtitlePresentation(
-      nativeText: visible,
+      nativeText: keep || _importedPrimarySubtitle != null,
       preserveAss: keep,
       secondId: next,
       backgroundAlpha: background,
       borderSize: thickness,
     );
-    if (!mounted || !identical(_nativeEngine, native) || !applied) return;
+    if (!mounted || !identical(_nativeEngine, native) || applied == null) {
+      return;
+    }
     setState(() {
       _preserveAss = keep;
-      _secondarySubtitle = next;
-      _nativeText = visible;
+      _secondarySubtitle = applied.secondaryId;
+      _nativeText = applied.nativeText;
       _subtitleBackground = background;
       _subtitleBorder = thickness;
     });
@@ -641,15 +653,29 @@ class _PlayerScreenState extends State<PlayerScreen>
         await file.delete();
         return;
       }
-      if (!RegExp(r'\.(?:srt|ass)$', caseSensitive: false).hasMatch(path) ||
-          !await native.importSubtitle(path)) {
+      final imported =
+          RegExp(r'\.(?:srt|ass)$', caseSensitive: false).hasMatch(path)
+          ? await native.importSubtitle(path)
+          : null;
+      if (imported == null) {
         await file.delete();
         _playerMessage('无法加载所选字幕');
         return;
       }
+      if (!mounted ||
+          !identical(_nativeEngine, native) ||
+          _itemSession.id != session ||
+          _closeCoordinator.isClosing) {
+        await file.delete();
+        return;
+      }
       _subtitleFiles.add(file);
-      _hasImportedSubtitle = true;
-      await _setSubtitleRendering();
+      _importedSubtitles[imported.id] = '本地字幕 ${_importedSubtitles.length + 1}';
+      if (imported.asPrimary) _importedPrimarySubtitle = imported.id;
+      await _setSubtitleRendering(
+        authored: imported.primaryIsAss ? true : null,
+        secondary: imported.asPrimary ? null : imported.id,
+      );
     } on MissingPluginException {
       _playerMessage('当前平台无法选择本地字幕');
     } catch (_) {
@@ -771,7 +797,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     required EmbyItem item,
     required PlaybackItemSession session,
   }) {
-    if (widget.offlineItem != null) return;
+    if (_currentOfflineItem != null) return;
     unawaited(
       _trickplayDetailHydrator.hydrate(
         item: item,
@@ -968,7 +994,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             'errorType=${error.runtimeType}',
       );
     }
-    if (widget.offlineItem == null) {
+    if (_hasOnlineContext) {
       try {
         await widget.api.realtime.setBackgroundConnectionRequired(false);
       } catch (error) {
@@ -1186,6 +1212,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _handleRemotePlaystate(EmbyPlaystateCommand message) async {
+    if (_currentOfflineItem != null) return;
     final controller = _playbackController;
     if (controller == null || _switchingItem) return;
     if (message.itemId != null && message.itemId != _currentItem.id) {
@@ -1506,6 +1533,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     await controller.selectSubtitleStream(streamIndex);
     if (mounted && identical(controller, _playbackController)) {
       _sessionSubtitleSelection = streamIndex ?? disabledSubtitleStreamIndex;
+      await _refreshSubtitleRenderingAfterPrimaryChange();
+    }
+  }
+
+  Future<void> _refreshSubtitleRenderingAfterPrimaryChange() async {
+    _importedPrimarySubtitle = null;
+    if (_nativeText || _secondarySubtitle != null) {
+      await _setSubtitleRendering();
     }
   }
 
@@ -2203,6 +2238,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       allowSame: true,
       retryPosition: position,
       retrySource: version,
+      offlineItem: _currentOfflineItem,
       retainTracks: sourceId == null,
     );
   }
@@ -2210,6 +2246,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _switchToItem(
     EmbyItem item, {
     MultipartPlaybackChoice? choice,
+    OfflineMediaItem? offlineItem,
     bool allowSame = false,
     Duration? retryPosition,
     String? retrySource,
@@ -2260,6 +2297,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             _handledCompletion = false;
             _seekedToEnd = false;
             _currentItem = item;
+            _currentOfflineItem = offlineItem;
             _trickplayItem = item;
             _playbackController = null;
             _plan = null;
@@ -2283,7 +2321,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             _heldRate = null;
             _videoAspect = null;
             _nativeText = false;
-            _hasImportedSubtitle = false;
+            _importedPrimarySubtitle = null;
+            _importedSubtitles.clear();
             _secondarySubtitle = null;
             _loopA = _loopB = null;
             _invalidateUiSeek();
@@ -2448,7 +2487,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       }
                                       _sessionSubtitleSelection = null;
                                       unawaited(
-                                        controller.selectNativeSubtitle(target),
+                                        controller
+                                            .selectNativeSubtitle(target)
+                                            .then((_) async {
+                                              if (mounted &&
+                                                  identical(
+                                                    controller,
+                                                    _playbackController,
+                                                  )) {
+                                                await _refreshSubtitleRenderingAfterPrimaryChange();
+                                              }
+                                            }),
                                       );
                                     },
                                     onSelectLocal: (target) {
@@ -2457,7 +2506,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       }
                                       _sessionSubtitleSelection = null;
                                       unawaited(
-                                        controller.selectLocalSubtitle(target),
+                                        controller
+                                            .selectLocalSubtitle(target)
+                                            .then((_) async {
+                                              if (mounted &&
+                                                  identical(
+                                                    controller,
+                                                    _playbackController,
+                                                  )) {
+                                                await _refreshSubtitleRenderingAfterPrimaryChange();
+                                              }
+                                            }),
                                       );
                                     },
                                     onExportDiagnostics: () {
@@ -2760,82 +2819,80 @@ class _PlayerScreenState extends State<PlayerScreen>
   );
 
   Widget _subtitleRenderingMenu() {
-    final controller = _playbackController;
-    final main = controller?.state.appliedNativeSubtitleId;
-    final tracks =
-        controller?.nativeSubtitleChoices
-            .map((choice) => choice.track)
-            .where(
-              (track) =>
-                  track.id != main &&
-                  {
-                    'subrip',
-                    'srt',
-                    'ass',
-                    'ssa',
-                    'text',
-                    'webvtt',
-                  }.contains(track.codec?.toLowerCase()),
-            )
-            .toList() ??
-        const <EngineTrack>[];
     return ListenableBuilder(
       listenable: _settingsChanges,
-      builder: (context, _) => Wrap(
-        spacing: 4,
-        children: [
-          if (tracks.isNotEmpty)
-            PopupMenuButton<String>(
-              tooltip: '选择副字幕',
-              onSelected: (value) => unawaited(
-                _setSubtitleRendering(
-                  secondary: value == 'off' ? null : value,
-                  clearSecondary: value == 'off',
+      builder: (context, _) {
+        final controller = _playbackController;
+        final main =
+            _importedPrimarySubtitle ??
+            controller?.state.appliedNativeSubtitleId;
+        final tracks = {
+          for (final choice in controller?.nativeSubtitleChoices ?? const [])
+            if (const {
+              'subrip',
+              'srt',
+              'ass',
+              'ssa',
+              'text',
+              'webvtt',
+            }.contains(choice.track.codec?.toLowerCase()))
+              choice.track.id:
+                  choice.track.title ??
+                  choice.track.language ??
+                  '字幕 ${choice.track.id}',
+          ..._importedSubtitles,
+        }..remove(main);
+        return Wrap(
+          spacing: 4,
+          children: [
+            if (tracks.isNotEmpty || _secondarySubtitle != null)
+              PopupMenuButton<String>(
+                tooltip: '选择副字幕',
+                onSelected: (value) => unawaited(
+                  _setSubtitleRendering(
+                    secondary: value == 'off' ? null : value,
+                    clearSecondary: value == 'off',
+                  ),
+                ),
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'off', child: Text('关闭副字幕')),
+                  for (final track in tracks.entries)
+                    PopupMenuItem(value: track.key, child: Text(track.value)),
+                ],
+                child: Chip(
+                  label: Text(_secondarySubtitle == null ? '副字幕' : '副字幕已开启'),
                 ),
               ),
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'off', child: Text('关闭副字幕')),
-                for (final track in tracks)
-                  PopupMenuItem(
-                    value: track.id,
-                    child: Text(
-                      track.title ?? track.language ?? '字幕 ${track.id}',
-                    ),
-                  ),
-              ],
-              child: Chip(
-                label: Text(_secondarySubtitle == null ? '副字幕' : '副字幕已开启'),
+            FilterChip(
+              label: const Text('保留 ASS 排版'),
+              selected: _preserveAss,
+              onSelected: (value) =>
+                  unawaited(_setSubtitleRendering(authored: value)),
+            ),
+            PopupMenuButton<(int?, double?)>(
+              tooltip: '字幕底框和描边',
+              onSelected: (value) => unawaited(
+                _setSubtitleRendering(alpha: value.$1, border: value.$2),
               ),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: (0, null), child: Text('底框关闭')),
+                PopupMenuItem(value: (92, null), child: Text('半透明底框')),
+                PopupMenuItem(value: (168, null), child: Text('深色底框')),
+                PopupMenuDivider(),
+                PopupMenuItem(value: (null, 1.0), child: Text('细描边')),
+                PopupMenuItem(value: (null, 2.0), child: Text('标准描边')),
+                PopupMenuItem(value: (null, 4.0), child: Text('粗描边')),
+              ],
+              child: const Chip(label: Text('底框 / 描边')),
             ),
-          FilterChip(
-            label: const Text('保留 ASS 排版'),
-            selected: _preserveAss,
-            onSelected: (value) =>
-                unawaited(_setSubtitleRendering(authored: value)),
-          ),
-          PopupMenuButton<(int?, double?)>(
-            tooltip: '字幕底框和描边',
-            onSelected: (value) => unawaited(
-              _setSubtitleRendering(alpha: value.$1, border: value.$2),
-            ),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: (0, null), child: Text('底框关闭')),
-              PopupMenuItem(value: (92, null), child: Text('半透明底框')),
-              PopupMenuItem(value: (168, null), child: Text('深色底框')),
-              PopupMenuDivider(),
-              PopupMenuItem(value: (null, 1.0), child: Text('细描边')),
-              PopupMenuItem(value: (null, 2.0), child: Text('标准描边')),
-              PopupMenuItem(value: (null, 4.0), child: Text('粗描边')),
-            ],
-            child: const Chip(label: Text('底框 / 描边')),
-          ),
-          if (Platform.isAndroid || Platform.isIOS)
-            ActionChip(
-              label: const Text('导入 SRT / ASS'),
-              onPressed: _chooseSubtitleFile,
-            ),
-        ],
-      ),
+            if (Platform.isAndroid || Platform.isIOS)
+              ActionChip(
+                label: const Text('导入 SRT / ASS'),
+                onPressed: _chooseSubtitleFile,
+              ),
+          ],
+        );
+      },
     );
   }
 
