@@ -125,7 +125,9 @@ void main() {
       find.byKey(const ValueKey('playback-options-loading')),
       findsNothing,
     );
-    await tester.tap(find.text('字幕'));
+    await tester.tap(
+      find.descendant(of: find.byType(TabBar), matching: find.text('字幕')),
+    );
     await _flush(tester);
     await tester.tap(find.byKey(const ValueKey('native-subtitle-2')));
     await _flush(tester);
@@ -390,7 +392,9 @@ PlaybackController _optionsController(WidgetTester tester) => tester
 Future<void> _subtitles(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('player-options')));
   await _flush(tester);
-  await tester.tap(find.text('字幕'));
+  await tester.tap(
+    find.descendant(of: find.byType(TabBar), matching: find.text('字幕')),
+  );
   await _flush(tester);
 }
 

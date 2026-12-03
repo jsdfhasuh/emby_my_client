@@ -19,6 +19,8 @@ class PlaybackSettings {
     this.subtitleColor = 0xFFFFFFFF,
     this.subtitleOutlineColor = 0xFF000000,
     this.subtitlePosition = 100,
+    this.backgroundAudio = false,
+    this.autoPictureInPicture = false,
     this.cache = const PlaybackCacheSettings(),
   });
 
@@ -35,6 +37,8 @@ class PlaybackSettings {
   final int subtitleColor;
   final int subtitleOutlineColor;
   final int subtitlePosition;
+  final bool backgroundAudio;
+  final bool autoPictureInPicture;
   final PlaybackCacheSettings cache;
 
   HorizontalScrubSession createHorizontalScrubSession({
@@ -62,6 +66,8 @@ class PlaybackSettings {
     int? subtitleColor,
     int? subtitleOutlineColor,
     int? subtitlePosition,
+    bool? backgroundAudio,
+    bool? autoPictureInPicture,
     PlaybackCacheSettings? cache,
   }) => PlaybackSettings(
     maxStreamingBitrate: maxStreamingBitrate ?? this.maxStreamingBitrate,
@@ -81,6 +87,8 @@ class PlaybackSettings {
     subtitleColor: subtitleColor ?? this.subtitleColor,
     subtitleOutlineColor: subtitleOutlineColor ?? this.subtitleOutlineColor,
     subtitlePosition: subtitlePosition ?? this.subtitlePosition,
+    backgroundAudio: backgroundAudio ?? this.backgroundAudio,
+    autoPictureInPicture: autoPictureInPicture ?? this.autoPictureInPicture,
     cache: cache ?? this.cache,
   );
 
@@ -102,6 +110,8 @@ class PlaybackSettings {
     subtitleColor: _asInt(json['subtitleColor']) ?? 0xFFFFFFFF,
     subtitleOutlineColor: _asInt(json['subtitleOutlineColor']) ?? 0xFF000000,
     subtitlePosition: _asInt(json['subtitlePosition']) ?? 100,
+    backgroundAudio: json['backgroundAudio'] == true,
+    autoPictureInPicture: json['autoPictureInPicture'] == true,
     cache: PlaybackCacheSettings.fromJsonValue(json['cache']),
   );
 
@@ -121,6 +131,8 @@ class PlaybackSettings {
     'subtitleColor': subtitleColor,
     'subtitleOutlineColor': subtitleOutlineColor,
     'subtitlePosition': subtitlePosition,
+    'backgroundAudio': backgroundAudio,
+    'autoPictureInPicture': autoPictureInPicture,
     'cache': cache.toJson(),
   };
 }

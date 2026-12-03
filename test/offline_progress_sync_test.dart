@@ -68,6 +68,42 @@ void main() {
   });
 
   test(
+    'keeps old multipart progress local without subsequent writes',
+    () async {
+      for (final played in [false, true]) {
+        final harness = await _SyncHarness.create(
+          serverUserData: const {'PlaybackPositionTicks': 100, 'Played': false},
+          serverPartCount: 2,
+          localPositionTicks: 200,
+          localPlayed: played,
+        );
+        addTearDown(harness.dispose);
+
+        final first = await harness.sync.sync();
+        final attemptedRequests = harness.requests.length;
+        final second = await harness.sync.sync(includeDeferred: true);
+        final stored = await harness.repository.loadProgress(_scope, 'item-1');
+
+        expect(first.failed, 0);
+        expect(second.synced, 0);
+        expect(stored?.syncStatus, 'local');
+        expect(stored?.positionTicks, 200);
+        expect(stored?.played, played);
+        expect(harness.requests, hasLength(attemptedRequests));
+        expect(harness.requests.map((request) => request.path), [
+          '/Users/user-1/Items',
+          '/Users/user-1/Items/item-1',
+          '/Videos/item-1/AdditionalParts',
+        ]);
+        expect(
+          harness.requests.every((request) => request.method == 'GET'),
+          isTrue,
+        );
+      }
+    },
+  );
+
+  test(
     'applies a bounded retry time when server state cannot be read',
     () async {
       final now = DateTime.utc(2026, 7, 30, 12);
@@ -171,6 +207,8 @@ class _SyncHarness {
   static Future<_SyncHarness> create({
     required Map<String, dynamic> serverUserData,
     required int localPositionTicks,
+    int? serverPartCount,
+    bool localPlayed = false,
     DateTime? now,
     bool failServerRead = false,
     int serverReadFailures = 0,
@@ -182,6 +220,16 @@ class _SyncHarness {
     );
     final repository = DownloadRepository(database);
     final requests = <RequestOptions>[];
+    final item = {
+      'Id': 'item-1',
+      'Name': 'Offline Test',
+      'Type': 'Movie',
+      'PartCount': ?serverPartCount,
+      'ImageTags': <String, dynamic>{},
+      'BackdropImageTags': <dynamic>[],
+      'Genres': <dynamic>[],
+      'UserData': serverUserData,
+    };
     var remainingServerReadFailures = serverReadFailures;
     final dio = Dio()
       ..interceptors.add(
@@ -209,18 +257,12 @@ class _SyncHarness {
                 Response<dynamic>(
                   requestOptions: options,
                   statusCode: 200,
-                  data: {
-                    'Items': [
-                      {
-                        'Id': 'item-1',
-                        'Name': 'Offline Test',
-                        'Type': 'Movie',
-                        'ImageTags': <String, dynamic>{},
-                        'BackdropImageTags': <dynamic>[],
-                        'Genres': <dynamic>[],
-                        'UserData': serverUserData,
-                      },
-                    ],
+                  data: switch (options.path) {
+                    '/Users/user-1/Items/item-1' => item,
+                    '/Videos/item-1/AdditionalParts' => {'Items': []},
+                    _ => {
+                      'Items': [item],
+                    },
                   },
                 ),
               );
@@ -254,7 +296,7 @@ class _SyncHarness {
         scope: _scope,
         itemId: task.itemId,
         positionTicks: localPositionTicks,
-        played: false,
+        played: localPlayed,
         updatedAt: timestamp,
         syncStatus: 'pending',
       ),

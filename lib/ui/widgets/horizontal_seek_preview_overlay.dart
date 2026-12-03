@@ -39,6 +39,7 @@ class TrickplaySeekPreviewOverlay extends StatefulWidget {
     required this.cacheRuntimeMode,
     required this.cacheSnapshot,
     required this.previewDisabled,
+    this.chapterName,
   });
 
   final EmbyApi api;
@@ -52,6 +53,7 @@ class TrickplaySeekPreviewOverlay extends StatefulWidget {
   final PlaybackCacheRuntimeMode? cacheRuntimeMode;
   final PlaybackCacheEngineSnapshot? cacheSnapshot;
   final bool previewDisabled;
+  final String? chapterName;
 
   @override
   State<TrickplaySeekPreviewOverlay> createState() =>
@@ -275,6 +277,7 @@ class _TrickplaySeekPreviewOverlayState
     return HorizontalSeekPreviewOverlay(
       startPosition: widget.startPosition,
       targetPosition: widget.targetPosition,
+      chapterName: widget.chapterName,
       duration: widget.duration,
       buffer: widget.buffer,
       cacheRuntimeMode: widget.cacheRuntimeMode,
@@ -306,10 +309,12 @@ class HorizontalSeekPreviewOverlay extends StatelessWidget {
     this.previewFailureReason,
     this.preview,
     this.isLoading = false,
+    this.chapterName,
   }) : assert(!(previewDisabled && previewUnavailable));
 
   final Duration startPosition;
   final Duration targetPosition;
+  final String? chapterName;
   final Duration duration;
   final Duration buffer;
   final PlaybackCacheRuntimeMode? cacheRuntimeMode;
@@ -472,6 +477,8 @@ class HorizontalSeekPreviewOverlay extends StatelessWidget {
             '${_formatDuration(targetPosition)} / ${_formatDuration(duration)}',
             style: const TextStyle(color: Color(0xFFD0D5D6), fontSize: 13),
           ),
+          if (chapterName case final name?)
+            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         ],
       ),
     );

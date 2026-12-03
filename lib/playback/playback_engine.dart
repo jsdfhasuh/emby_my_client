@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
 
@@ -1057,13 +1058,158 @@ class MediaKitPlaybackEngine
     final native = player.platform;
     if (native is! NativePlayer) return;
     final visible =
-        native.configuration.libass || isBitmapSubtitleCodec(nativeCodec);
+        _renderTextNatively ||
+        native.configuration.libass ||
+        isBitmapSubtitleCodec(nativeCodec);
     final value = visible ? 'yes' : 'no';
     await native.setProperty('sub-visibility', value);
     if (await native.getProperty('sub-visibility') != value) {
       throw const SourceInputException('subtitle_render_unconfirmed');
     }
     _activeSubtitleCodec = nativeCodec;
+  }
+
+  bool _renderTextNatively = false;
+  bool _dialogueFilter = false;
+
+  bool get supportsNativePresentation => player.platform is NativePlayer;
+
+  Future<void> setSoftwareVolume(double percent) => _writePresentation({
+    'volume-max': '200',
+    'volume': percent.clamp(0, 200).toStringAsFixed(1),
+  });
+
+  Future<void> setMuted(bool muted) =>
+      _writePresentation({'mute': muted ? 'yes' : 'no'});
+
+  Future<void> setDialogueFilter(bool enabled) async {
+    final native = player.platform;
+    if (_disposeStarted ||
+        native is! NativePlayer ||
+        enabled == _dialogueFilter) {
+      return;
+    }
+    try {
+      await _runNativeOperation(
+        kind: PlaybackNativeOperationKind.propertyWrite,
+        operation: () => native.command([
+          'af',
+          enabled ? 'add' : 'remove',
+          enabled
+              ? '@emby-dialogue:lavfi=[dynaudnorm=f=150:g=15]'
+              : '@emby-dialogue',
+        ]),
+      );
+      _dialogueFilter = enabled;
+    } catch (error) {
+      SafeNativePropertyWriter._logFailure('af dialogue', error);
+    }
+  }
+
+  Future<bool> setSubtitlePresentation({
+    required bool nativeText,
+    required bool preserveAss,
+    String? secondId,
+    int backgroundAlpha = 0,
+    double borderSize = 2,
+  }) async {
+    final native = player.platform;
+    if (_disposeStarted || native is! NativePlayer) return false;
+    try {
+      await _runNativeOperation(
+        kind: PlaybackNativeOperationKind.propertyWrite,
+        operation: () async {
+          final primary = await native.getProperty('sid');
+          final secondary = secondId == null || secondId == primary
+              ? 'no'
+              : secondId;
+          await native.setProperty('secondary-sid', secondary);
+          await native.setProperty(
+            'sub-ass-override',
+            preserveAss ? 'no' : 'force',
+          );
+          await native.setProperty(
+            'sub-back-color',
+            _mpvColor(backgroundAlpha << 24),
+          );
+          await native.setProperty(
+            'sub-border-size',
+            borderSize.toStringAsFixed(1),
+          );
+          final previous = _renderTextNatively;
+          _renderTextNatively = nativeText || secondary != 'no';
+          try {
+            await _configureSubtitleRendering(_activeSubtitleCodec);
+          } catch (_) {
+            _renderTextNatively = previous;
+            await native.setProperty('secondary-sid', 'no');
+            rethrow;
+          }
+        },
+      );
+      return true;
+    } catch (error) {
+      SafeNativePropertyWriter._logFailure('subtitle presentation', error);
+      return false;
+    }
+  }
+
+  Future<bool> importSubtitle(String path) async {
+    final native = player.platform;
+    if (_disposeStarted || native is! NativePlayer) return false;
+    try {
+      await _runNativeOperation(
+        kind: PlaybackNativeOperationKind.propertyWrite,
+        operation: () => native.command(['sub-add', path, 'select', '本地字幕']),
+      );
+      return true;
+    } catch (error) {
+      SafeNativePropertyWriter._logFailure('subtitle import', error);
+      return false;
+    }
+  }
+
+  Future<void> setAbLoop(Duration? start, Duration? end) => _writePresentation({
+    'ab-loop-a': start == null || end == null ? 'no' : _seconds(start),
+    'ab-loop-b': end == null || start == null ? 'no' : _seconds(end),
+  });
+
+  Future<void> _writePresentation(Map<String, String> settings) {
+    if (_disposeStarted) return Future.value();
+    return _runNativeOperation(
+      kind: PlaybackNativeOperationKind.propertyWrite,
+      operation: () async {
+        for (final property in settings.entries) {
+          await _setNativeProperty(property.key, property.value);
+        }
+      },
+    );
+  }
+
+  Future<Uint8List?> captureVideoFrame({bool withSubtitles = false}) => player
+      .screenshot(format: 'image/png', includeLibassSubtitles: withSubtitles);
+
+  Future<Map<String, String>> readPresentationMetrics() async {
+    final native = player.platform;
+    if (_disposeStarted || native is! NativePlayer) return const {};
+    final result = <String, String>{};
+    for (final field in [
+      'hwdec-current',
+      'decoder-frame-drop-count',
+      'estimated-vf-fps',
+    ]) {
+      try {
+        final value = await native
+            .getProperty(field)
+            .timeout(const Duration(milliseconds: 200));
+        if (RegExp(r'^[A-Za-z0-9_.-]{1,32}$').hasMatch(value)) {
+          result[field] = value;
+        }
+      } catch (_) {
+        // The overlay can omit unavailable native fields.
+      }
+    }
+    return result;
   }
 
   Future<void> _confirmSubtitle(String expected) async {

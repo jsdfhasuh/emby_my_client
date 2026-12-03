@@ -35,10 +35,18 @@ class SyntheticPlaybackOrigin {
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
     );
-    final address = interfaces
-        .expand((i) => i.addresses)
-        .firstWhere((a) => !a.isLoopback);
-    return SyntheticPlaybackOrigin._(await HttpServer.bind(address, 0), media);
+    SocketException? lastError;
+    for (final address in interfaces.expand((i) => i.addresses)) {
+      if (address.isLoopback) continue;
+      try {
+        final server = await HttpServer.bind(address, 0);
+        return SyntheticPlaybackOrigin._(server, media);
+      } on SocketException catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ??
+        const SocketException('No bindable IPv4 fixture interface');
   }
 
   Map<String, dynamic> get source => {

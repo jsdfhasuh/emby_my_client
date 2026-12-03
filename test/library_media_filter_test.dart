@@ -422,6 +422,16 @@ EmbyApi _pagedApi({
             );
             return;
           }
+          if (options.path.endsWith('/Similar')) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: const {'Items': []},
+              ),
+            );
+            return;
+          }
           final startIndex = options.queryParameters['StartIndex'] as int? ?? 0;
           browseStarts.add(startIndex);
           handler.resolve(

@@ -7,6 +7,7 @@ import 'package:emby_my_client/playback/picture_in_picture.dart';
 import 'package:emby_my_client/state/app_controller.dart';
 import 'package:emby_my_client/ui/login_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -85,6 +86,58 @@ void main() {
     await controller.updatePlaying(true);
     expect(await controller.enter(isPlaying: true), isFalse);
     controller.dispose();
+  });
+
+  testWidgets('Android PiP remains pending until the mode callback', (
+    tester,
+  ) async {
+    const channel = MethodChannel('emby_my_client/picture_in_picture');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var acceptsEntry = true;
+    var activeOnDevice = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      return switch (call.method) {
+        'isSupported' => true,
+        'isActive' => activeOnDevice,
+        'enter' => acceptsEntry,
+        _ => null,
+      };
+    });
+    final controller = PictureInPictureController(
+      capabilities: PlatformCapabilities.android,
+      onToggle: () async {},
+      onClose: () {},
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      controller.dispose();
+    });
+    await controller.initialize();
+
+    Future<void> deliverMode(bool active) => messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('pipModeChanged', active)),
+      null,
+    );
+
+    expect(await controller.enter(isPlaying: true), isTrue);
+    expect(controller.isEntering, isTrue);
+    expect(controller.isActive, isFalse);
+    await deliverMode(true);
+    expect(controller.isEntering, isFalse);
+    expect(controller.isActive, isTrue);
+
+    await deliverMode(false);
+    expect(await controller.enter(isPlaying: true), isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.isEntering, isFalse);
+    acceptsEntry = false;
+    expect(await controller.enter(isPlaying: true), isFalse);
+    expect(controller.isEntering, isFalse);
+    expect(await controller.confirmActive(), isFalse);
+    activeOnDevice = true;
+    expect(await controller.confirmActive(), isTrue);
+    expect(controller.isActive, isTrue);
   });
 
   testWidgets('iPad login starts UDP discovery', (tester) async {

@@ -51,7 +51,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Verify platform metadata is unchanged from implementation start
+      - name: Verify protected platform metadata and playback background mode
         shell: bash
         run: |
           set -euo pipefail
@@ -60,9 +60,9 @@ jobs:
             .metadata \
             ios/Podfile \
             ios/Podfile.lock \
-            ios/Runner/Info.plist \
             Gemfile \
             Gemfile.lock
+          python3 scripts/ios/verify_playback_background_plist.py --baseline "$IMPLEMENTATION_START_HEAD"
 
       - name: Install fixed Flutter revision
         shell: bash
@@ -398,7 +398,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Verify protected files are unchanged from implementation start
+      - name: Verify protected files and playback background mode
         shell: bash
         run: |
           set -euo pipefail
@@ -407,9 +407,9 @@ jobs:
             .metadata \
             ios/Podfile \
             ios/Podfile.lock \
-            ios/Runner/Info.plist \
             Gemfile \
             Gemfile.lock
+          python3 scripts/ios/verify_playback_background_plist.py --baseline "$IMPLEMENTATION_START_HEAD"
 
       - name: Select Xcode 16.4
         shell: bash
@@ -845,6 +845,7 @@ jobs:
           ipa_path="$(find build/ios/artifacts -maxdepth 1 -type f -name '*.ipa' -print -quit)"
           test -n "$ipa_path"
           bash scripts/ios/verify_ipa_checksum.sh "$ipa_path" "$ipa_path.sha256"
+          python3 scripts/ios/verify_playback_background_plist.py --ipa "$ipa_path"
 
       - name: Upload IPA and SHA-256
         uses: actions/upload-artifact@v4

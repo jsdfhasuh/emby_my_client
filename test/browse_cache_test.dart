@@ -21,6 +21,51 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
 
+  test('Next Up is scoped and makes no requests while known offline', () async {
+    final harness = await _Harness.create();
+    addTearDown(harness.close);
+    void markOffline(EmbyApi api) => api.browseState.cached(
+      'fixture',
+      BrowseSnapshot({}, DateTime.utc(2026)),
+      disconnected: true,
+    );
+
+    final api = harness.api();
+    final wire = harness.adapters.last;
+    expect((await api.getNextUpItems()).single.id, 'item');
+    expect(wire.nextUpQueries.single['UserId'], api.session.userId);
+    expect(wire.nextUpQueries.single['Limit'], 20);
+
+    markOffline(api);
+    expect((await api.getNextUpItems()).single.id, 'item');
+    await expectLater(
+      api.getNextUpItems(limit: 8),
+      throwsA(isA<EmbyApiException>()),
+    );
+    expect(wire.nextUpQueries, hasLength(1));
+
+    for (final other in [
+      harness.api(user: 'another'),
+      harness.api(server: 'another'),
+    ]) {
+      markOffline(other);
+      await expectLater(
+        other.getNextUpItems(),
+        throwsA(isA<EmbyApiException>()),
+      );
+    }
+    expect(
+      harness.adapters
+          .skip(1)
+          .every((adapter) => adapter.nextUpQueries.isEmpty),
+      isTrue,
+    );
+    await api.getViews();
+    expect(api.browseState.offline, isFalse);
+    expect((await api.getNextUpItems()).single.id, 'item');
+    expect(wire.nextUpQueries, hasLength(2));
+  });
+
   testWidgets(
     'late automatic detail refresh cannot overwrite a newer manual refresh',
     (tester) async {
@@ -493,6 +538,7 @@ class _Harness {
 class _Adapter implements HttpClientAdapter {
   String mode = 'online';
   bool extraSeason = false;
+  final nextUpQueries = <Map<String, dynamic>>[];
   Completer<void>? gate;
   Completer<void>? started;
   @override
@@ -501,6 +547,9 @@ class _Adapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (options.path == '/Shows/NextUp') {
+      nextUpQueries.add(options.queryParameters);
+    }
     if (started?.isCompleted == false) started!.complete();
     await gate?.future;
     if (mode == 'offline') {

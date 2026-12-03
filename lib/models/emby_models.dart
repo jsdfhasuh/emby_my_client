@@ -54,42 +54,49 @@ class EmbyUserData {
   const EmbyUserData({
     this.playbackPositionTicks = 0,
     this.playedPercentage = 0,
-    this.isPlayed = false,
+    bool? isPlayed,
+    bool? playedState,
     this.isFavorite = false,
     this.unplayedItemCount = 0,
     this.playCount = 0,
-  });
+    this.lastPlayedDate,
+  }) : playedState = playedState ?? isPlayed;
 
   final int playbackPositionTicks;
   final double playedPercentage;
-  final bool isPlayed;
+  final bool? playedState;
+  bool get isPlayed => playedState ?? false;
   final bool isFavorite;
   final int unplayedItemCount;
   final int playCount;
+  final DateTime? lastPlayedDate;
 
   factory EmbyUserData.fromJson(Map<String, dynamic> json) => EmbyUserData(
     playbackPositionTicks: _asInt(json['PlaybackPositionTicks']) ?? 0,
     playedPercentage: _asDouble(json['PlayedPercentage']) ?? 0,
-    isPlayed: json['Played'] as bool? ?? false,
+    playedState: json['Played'] as bool?,
     isFavorite: json['IsFavorite'] as bool? ?? false,
     unplayedItemCount: _asInt(json['UnplayedItemCount']) ?? 0,
     playCount: _asInt(json['PlayCount']) ?? 0,
+    lastPlayedDate: DateTime.tryParse(json['LastPlayedDate']?.toString() ?? ''),
   );
 
   EmbyUserData copyWith({
     int? playbackPositionTicks,
     double? playedPercentage,
     bool? isPlayed,
+    bool clearPlayedState = false,
     bool? isFavorite,
     int? unplayedItemCount,
     int? playCount,
   }) => EmbyUserData(
     playbackPositionTicks: playbackPositionTicks ?? this.playbackPositionTicks,
     playedPercentage: playedPercentage ?? this.playedPercentage,
-    isPlayed: isPlayed ?? this.isPlayed,
+    playedState: clearPlayedState ? null : isPlayed ?? playedState,
     isFavorite: isFavorite ?? this.isFavorite,
     unplayedItemCount: unplayedItemCount ?? this.unplayedItemCount,
     playCount: playCount ?? this.playCount,
+    lastPlayedDate: lastPlayedDate,
   );
 }
 
@@ -148,6 +155,7 @@ class EmbyItem {
     this.chapters = const [],
     this.mediaSources = const [],
     this.mediaStreams = const [],
+    this.canPlay = true,
     this.trickplay,
     this.mediaType,
     this.collectionType,
@@ -156,10 +164,12 @@ class EmbyItem {
     this.container,
     this.overview,
     this.seriesName,
+    this.seriesId,
     this.seasonName,
     this.productionYear,
     this.communityRating,
     this.runTimeTicks,
+    this.partCount,
     this.indexNumber,
     this.parentIndexNumber,
     this.officialRating,
@@ -169,6 +179,7 @@ class EmbyItem {
   final String id;
   final String name;
   final String type;
+  final bool canPlay;
   final String? mediaType;
   final String? collectionType;
   final String? parentId;
@@ -176,10 +187,12 @@ class EmbyItem {
   final String? container;
   final String? overview;
   final String? seriesName;
+  final String? seriesId;
   final String? seasonName;
   final int? productionYear;
   final double? communityRating;
   final int? runTimeTicks;
+  final int? partCount;
   final int? indexNumber;
   final int? parentIndexNumber;
   final String? officialRating;
@@ -202,6 +215,8 @@ class EmbyItem {
       type == 'Video';
 
   bool get isSeries => type == 'Series';
+
+  bool get hasAdditionalParts => (partCount ?? 0) > 1;
 
   bool get isFolder => isLibraryContainer;
 
@@ -259,6 +274,7 @@ class EmbyItem {
       id: json['Id']?.toString() ?? '',
       name: json['Name']?.toString() ?? '未命名',
       type: json['Type']?.toString() ?? 'Unknown',
+      canPlay: json['PlayAccess']?.toString().toLowerCase() != 'none',
       mediaType: json['MediaType']?.toString(),
       collectionType: json['CollectionType']?.toString(),
       parentId: _trimmedString(json['ParentId']),
@@ -266,10 +282,12 @@ class EmbyItem {
       container: json['Container']?.toString(),
       overview: json['Overview']?.toString(),
       seriesName: json['SeriesName']?.toString(),
+      seriesId: _trimmedString(json['SeriesId']),
       seasonName: json['SeasonName']?.toString(),
       productionYear: _asInt(json['ProductionYear']),
       communityRating: _asDouble(json['CommunityRating']),
       runTimeTicks: _asInt(json['RunTimeTicks']),
+      partCount: _positiveInt(json['PartCount']),
       indexNumber: _asInt(json['IndexNumber']),
       parentIndexNumber: _asInt(json['ParentIndexNumber']),
       officialRating: json['OfficialRating']?.toString(),
@@ -303,10 +321,15 @@ class EmbyItem {
     );
   }
 
-  EmbyItem copyWith({EmbyUserData? userData}) => EmbyItem(
+  EmbyItem copyWith({
+    EmbyUserData? userData,
+    int? partCount,
+    List<PlaybackMediaSource>? mediaSources,
+  }) => EmbyItem(
     id: id,
     name: name,
     type: type,
+    canPlay: canPlay,
     imageTags: imageTags,
     backdropImageTags: backdropImageTags,
     genres: genres,
@@ -314,7 +337,7 @@ class EmbyItem {
     people: people,
     userData: userData ?? this.userData,
     chapters: chapters,
-    mediaSources: mediaSources,
+    mediaSources: mediaSources ?? this.mediaSources,
     mediaStreams: mediaStreams,
     trickplay: trickplay,
     mediaType: mediaType,
@@ -324,10 +347,12 @@ class EmbyItem {
     container: container,
     overview: overview,
     seriesName: seriesName,
+    seriesId: seriesId,
     seasonName: seasonName,
     productionYear: productionYear,
     communityRating: communityRating,
     runTimeTicks: runTimeTicks,
+    partCount: partCount ?? this.partCount,
     indexNumber: indexNumber,
     parentIndexNumber: parentIndexNumber,
     officialRating: officialRating,
@@ -396,7 +421,8 @@ enum SearchItemType {
   episode('Episode'),
   video('Video'),
   photo('Photo'),
-  folder('Folder,CollectionFolder,PhotoAlbum');
+  folder('Folder,CollectionFolder,PhotoAlbum'),
+  person('Person');
 
   const SearchItemType(this.apiValue);
 
@@ -418,11 +444,13 @@ class EmbyItemPage {
     required this.items,
     this.totalRecordCount,
     int? rawItemCount,
+    this.fromCache = false,
   }) : _rawItemCount = rawItemCount;
 
   final List<EmbyItem> items;
   final int? totalRecordCount;
   final int? _rawItemCount;
+  final bool fromCache;
 
   int get rawItemCount => _rawItemCount ?? items.length;
 }
@@ -615,6 +643,8 @@ class PlaybackMediaSource {
     required this.mediaStreams,
     required this.transcodingReasons,
     this.name,
+    this.itemId,
+    this.type,
     this.path,
     this.protocol,
     this.container,
@@ -637,6 +667,8 @@ class PlaybackMediaSource {
   final bool supportsDirectStream;
   final bool supportsTranscoding;
   final String? name;
+  final String? itemId;
+  final String? type;
   final String? path;
   final String? protocol;
   final String? container;
@@ -662,6 +694,8 @@ class PlaybackMediaSource {
         supportsDirectStream: json['SupportsDirectStream'] as bool? ?? false,
         supportsTranscoding: json['SupportsTranscoding'] as bool? ?? false,
         name: json['Name']?.toString(),
+        itemId: _trimmedString(json['ItemId']),
+        type: _trimmedString(json['Type']),
         path: json['Path']?.toString(),
         protocol: json['Protocol']?.toString(),
         container: json['Container']?.toString(),
@@ -706,6 +740,13 @@ class PlaybackInfoResult {
   final List<PlaybackMediaSource> mediaSources;
   final String? playSessionId;
   final String? errorCode;
+
+  PlaybackInfoResult withSources(List<PlaybackMediaSource> sources) =>
+      PlaybackInfoResult(
+        mediaSources: sources,
+        playSessionId: playSessionId,
+        errorCode: errorCode,
+      );
 
   factory PlaybackInfoResult.fromJson(
     Map<String, dynamic> json,

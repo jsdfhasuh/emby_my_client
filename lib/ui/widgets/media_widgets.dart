@@ -142,12 +142,16 @@ class MediaPosterCard extends StatelessWidget {
     required this.item,
     required this.imageRequest,
     required this.onTap,
+    this.onLongPress,
+    this.confirmedPartCount,
     this.width = 132,
   });
 
   final EmbyItem item;
   final EmbyImageRequest? imageRequest;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final int? confirmedPartCount;
   final double width;
 
   static double minimumMetadataHeight(BuildContext context) {
@@ -164,6 +168,7 @@ class MediaPosterCard extends StatelessWidget {
       width: width,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -206,31 +211,10 @@ class MediaPosterCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if (item.isStrm)
-                      Positioned(
-                        left: 7,
-                        bottom: item.progress > 0 && item.progress < 1 ? 9 : 7,
-                        child: const DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Color(0xD9000000),
-                            borderRadius: BorderRadius.all(Radius.circular(3)),
-                          ),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 2,
-                            ),
-                            child: Text(
-                              'STRM',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 9,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                    MediaCardMarkers(
+                      item: item,
+                      confirmedPartCount: confirmedPartCount,
+                    ),
                     if (item.progress > 0 && item.progress < 1)
                       Positioned(
                         left: 0,
@@ -282,6 +266,9 @@ class MediaLandscapeCard extends StatelessWidget {
     required this.imageRequest,
     required this.onTap,
     this.onPlay,
+    this.onLongPress,
+    this.confirmedPartCount,
+    this.subtitleOverride,
     this.width = 280,
   });
 
@@ -289,6 +276,9 @@ class MediaLandscapeCard extends StatelessWidget {
   final EmbyImageRequest? imageRequest;
   final VoidCallback onTap;
   final VoidCallback? onPlay;
+  final VoidCallback? onLongPress;
+  final int? confirmedPartCount;
+  final String? subtitleOverride;
   final double width;
 
   static double minimumMetadataHeight(BuildContext context) {
@@ -305,6 +295,7 @@ class MediaLandscapeCard extends StatelessWidget {
       width: width,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -369,6 +360,11 @@ class MediaLandscapeCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                    MediaCardMarkers(
+                      item: item,
+                      confirmedPartCount: confirmedPartCount,
+                      endInset: onPlay == null ? 7 : 54,
+                    ),
                     if (item.progress > 0 && item.progress < 1)
                       Positioned(
                         left: 0,
@@ -397,7 +393,7 @@ class MediaLandscapeCard extends StatelessWidget {
             ),
             const SizedBox(height: 2),
             Text(
-              item.subtitle,
+              subtitleOverride ?? item.subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -461,6 +457,66 @@ class _UnplayedBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+class MediaCardMarkers extends StatelessWidget {
+  const MediaCardMarkers({
+    super.key,
+    required this.item,
+    this.confirmedPartCount,
+    this.endInset = 7,
+    this.bottomInset,
+  });
+  final EmbyItem item;
+  final int? confirmedPartCount;
+  final double endInset;
+  final double? bottomInset;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = confirmedPartCount ?? 0;
+    if (!item.isStrm && !item.hasAdditionalParts && count < 2) {
+      return const SizedBox.shrink();
+    }
+    return Positioned(
+      left: 7,
+      right: endInset,
+      bottom: bottomInset ?? (item.progress > 0 && item.progress < 1 ? 9 : 7),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              if (item.isStrm) _badge('STRM'),
+              if (count > 1 || item.hasAdditionalParts)
+                _badge(count > 1 ? '$count Part' : '多段'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _badge(String label) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: Color(0xD9000000),
+      borderRadius: BorderRadius.all(Radius.circular(3)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 9,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+  );
 }
 
 class MediaGrid extends StatelessWidget {

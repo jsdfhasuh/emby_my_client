@@ -123,6 +123,18 @@ class InlinePlaybackCoordinator extends ChangeNotifier {
     });
   }
 
+  Future<void> setMuted(bool muted) {
+    final session = _session;
+    if (session is! InlinePlaybackVolume || _shuttingDown) {
+      return Future.value();
+    }
+    return _enqueue(() async {
+      if (identical(_session, session) && !_shuttingDown) {
+        await (session as InlinePlaybackVolume).setMuted(muted);
+      }
+    });
+  }
+
   Future<void> retry() {
     final item = _targetItem;
     if (item == null || _shuttingDown || _disposed) {

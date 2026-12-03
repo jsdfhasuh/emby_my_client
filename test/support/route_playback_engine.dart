@@ -26,6 +26,7 @@ class RoutePlaybackEngine
   final positions = StreamController<Duration>.broadcast(sync: true);
   final durations = StreamController<Duration>.broadcast(sync: true);
   final playing = StreamController<bool>.broadcast(sync: true);
+  final completion = StreamController<bool>.broadcast(sync: true);
   final subtitles = StreamController<List<EngineTrack>>.broadcast(sync: true);
   final audio = StreamController<List<EngineTrack>>.broadcast(sync: true);
   final subtitleSelections = <String?>[];
@@ -48,7 +49,7 @@ class RoutePlaybackEngine
   @override
   Stream<bool> get bufferingStream => const Stream.empty();
   @override
-  Stream<bool> get completedStream => const Stream.empty();
+  Stream<bool> get completedStream => completion.stream;
   @override
   Stream<String> get errorStream => const Stream.empty();
   @override
@@ -146,6 +147,7 @@ class RoutePlaybackEngine
       positions.close(),
       durations.close(),
       playing.close(),
+      completion.close(),
       subtitles.close(),
       audio.close(),
     ]);

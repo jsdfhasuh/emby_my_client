@@ -4,6 +4,18 @@ import 'package:emby_my_client/models/emby_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Played is unknown when omitted and explicit false stays false', () {
+    final unknown = EmbyUserData.fromJson(const {});
+    expect(unknown.playedState, isNull);
+    expect(unknown.isPlayed, isFalse);
+    expect(unknown.copyWith(isFavorite: true).playedState, isNull);
+    final unplayed = EmbyUserData.fromJson(const {'Played': false});
+    expect(unplayed.playedState, isFalse);
+    final played = unplayed.copyWith(isPlayed: true);
+    expect(played.playedState, isTrue);
+    expect(played.copyWith(clearPlayedState: true).playedState, isNull);
+    expect(const EmbyUserData(isPlayed: true).isPlayed, isTrue);
+  });
   group('server URL normalization', () {
     test('adds a default HTTP scheme and removes a trailing slash', () {
       expect(

@@ -389,6 +389,15 @@ class _HomeShellState extends State<HomeShell> {
       ),
     ];
     const titles = ['首页', '媒体库', '搜索'];
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    void openDownloads() {
+      if (downloads == null) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DownloadsScreen(api: api, downloads: downloads),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -419,12 +428,7 @@ class _HomeShellState extends State<HomeShell> {
           if (downloads != null)
             IconButton(
               tooltip: '离线下载',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) =>
-                      DownloadsScreen(api: api, downloads: downloads),
-                ),
-              ),
+              onPressed: openDownloads,
               icon: const Icon(Icons.download_outlined),
             ),
           PopupMenuButton<String>(
@@ -505,35 +509,83 @@ class _HomeShellState extends State<HomeShell> {
           const SizedBox(width: 4),
         ],
       ),
-      body: Column(
+      body: Row(
         children: [
-          OfflineBrowseBanner(api: api),
+          if (wide)
+            NavigationRail(
+              selectedIndex: _index,
+              labelType: NavigationRailLabelType.all,
+              onDestinationSelected: (index) => setState(() => _index = index),
+              destinations: const [
+                NavigationRailDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home),
+                  label: Text('首页'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.video_library_outlined),
+                  selectedIcon: Icon(Icons.video_library),
+                  label: Text('媒体库'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.search),
+                  selectedIcon: Icon(Icons.manage_search),
+                  label: Text('搜索'),
+                ),
+              ],
+              trailing: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (downloads != null)
+                    IconButton(
+                      tooltip: '离线下载',
+                      onPressed: openDownloads,
+                      icon: const Icon(Icons.download_outlined),
+                    ),
+                  IconButton(
+                    tooltip: '服务器账号',
+                    onPressed: () => _handleAccountAction('servers'),
+                    icon: const Icon(Icons.account_circle_outlined),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
-            child: IndexedStack(index: _index, children: pages),
+            key: const ValueKey('home-shell-content'),
+            child: Column(
+              children: [
+                OfflineBrowseBanner(api: api),
+                Expanded(
+                  child: IndexedStack(index: _index, children: pages),
+                ),
+              ],
+            ),
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() => _index = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: '首页',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.video_library_outlined),
-            selectedIcon: Icon(Icons.video_library),
-            label: '媒体库',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.search),
-            selectedIcon: Icon(Icons.manage_search),
-            label: '搜索',
-          ),
-        ],
-      ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: (index) => setState(() => _index = index),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home),
+                  label: '首页',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.video_library_outlined),
+                  selectedIcon: Icon(Icons.video_library),
+                  label: '媒体库',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.search),
+                  selectedIcon: Icon(Icons.manage_search),
+                  label: '搜索',
+                ),
+              ],
+            ),
     );
   }
 }

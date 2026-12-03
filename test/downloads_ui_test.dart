@@ -64,6 +64,7 @@ void main() {
     await tester.ensureVisible(play);
     await tester.tap(play);
     for (var i = 0; i < 50 && observer.playerRoute == null; i++) {
+      await tester.idle();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 5)),
       );
@@ -113,6 +114,7 @@ void main() {
         // Resolve the local file checks before building the native player. This
         // asserts the real UI route/arguments, not native rendering or decoding.
         for (var i = 0; i < 50 && observer.playerRoute == null; i++) {
+          await tester.idle();
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 5)),
           );
@@ -538,7 +540,7 @@ void _subtitleRouteTests() {
           await tester.tap(find.byTooltip('播放设置'));
           await tester.pump(const Duration(milliseconds: 350));
           await tester.pumpAndSettle();
-          await tester.tap(find.text(action == 'audio' ? '音轨' : '字幕'));
+          await tester.tap(_playbackOptionTab(action == 'audio' ? '音轨' : '字幕'));
           await tester.pumpAndSettle();
           final label = action == 'disable'
               ? '关闭字幕'
@@ -612,7 +614,7 @@ void _subtitleRouteTests() {
             await tester.tap(find.byTooltip('播放设置'));
             await tester.pump(const Duration(milliseconds: 350));
             await tester.pumpAndSettle();
-            await tester.tap(find.text('字幕'));
+            await tester.tap(_playbackOptionTab('字幕'));
             await tester.pumpAndSettle();
             expect(
               find.descendant(
@@ -656,7 +658,7 @@ void _subtitleRouteTests() {
       await tester.tap(find.byTooltip('播放设置'));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('字幕'));
+      await tester.tap(_playbackOptionTab('字幕'));
       await tester.pumpAndSettle();
       final tile = find.widgetWithText(ListTile, 'Route subtitle');
       final callback = tester.widget<ListTile>(tile).onTap!;
@@ -709,6 +711,9 @@ void _subtitleRouteTests() {
   );
 }
 
+Finder _playbackOptionTab(String label) =>
+    find.descendant(of: find.byType(TabBar), matching: find.text(label));
+
 Future<void> _flushRoute(WidgetTester tester) async {
   for (var i = 0; i < 12; i++) {
     await tester.runAsync(
@@ -726,7 +731,7 @@ Future<
   })
 >
 _mountOfflinePlayer(WidgetTester tester, {String action = 'success'}) async {
-  await tester.binding.setSurfaceSize(const Size(1000, 700));
+  await tester.binding.setSurfaceSize(const Size(800, 700));
   late final _UiHarness harness;
   await tester.runAsync(() async {
     harness = await _UiHarness.create(
@@ -949,7 +954,11 @@ class _UiHarness {
               Response<dynamic>(
                 requestOptions: options,
                 statusCode: 200,
-                data: _itemJson,
+                data:
+                    options.path.endsWith('/AdditionalParts') ||
+                        options.path.endsWith('/Similar')
+                    ? const {'Items': []}
+                    : _itemJson,
               ),
             );
           },

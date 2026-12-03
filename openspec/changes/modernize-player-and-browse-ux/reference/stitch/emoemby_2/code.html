@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EmoEmby 电影级播放器 · 播放选项侧边抽屉</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Phosphor Icons & Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              DEFAULT: '#55B948',
+              hover: '#489f3c',
+              dark: '#1b3816',
+              glow: 'rgba(85, 185, 72, 0.25)'
+            },
+            surface: {
+              base: '#0c0f11',
+              card: '#111416',
+              border: '#30373A',
+              hover: '#1a1f22'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans SC', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom Scrollbar for drawer content */
+    .drawer-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .drawer-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .drawer-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.15);
+      border-radius: 4px;
+    }
+    .drawer-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.28);
+    }
+  </style>
+</head>
+<body class="h-full w-full overflow-hidden bg-black text-white font-sans select-none antialiased">
+  <!-- 16:9 Viewport Master Container -->
+  <div class="relative w-full h-full flex overflow-hidden bg-black">
+
+    <!-- ============================================================== -->
+    <!-- LEFT ~66%: Live Fullscreen Cinema Viewport                     -->
+    <!-- ============================================================== -->
+    <div class="relative flex-1 h-full overflow-hidden">
+      <!-- Background Film Still -->
+      <img
+        src="https://lh3.googleusercontent.com/aida/ALJJyrDG8GmkJBPMIMhsnHrdc3fOmLbRbk2KjXyw7dJlih6Hq6rdZosl_giwTusDdO_fBDkM1vFNX9qSYH9K6PLg1KLyWJpzXIgxPjJsntG2Q11jHP3eFIoong2xlO9gAzPemD-gV9nhfhe7ppzO0YIzTgFnBcpH7QY6awHtGtkwbmMtOixqe0GT3ZydR4CrBonwokrmNOrLLQwNUcCnrPrxZY4RsZFpzbOqgpDe_lrn0YMs"
+        alt="Interstellar Sci-Fi Cinema Scene"
+        class="absolute inset-0 w-full h-full object-cover object-center pointer-events-none transform scale-100"
+      />
+
+      <!-- Subtle Vignette & Gradient Overlays for Video HUD Contrast -->
+      <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/75 pointer-events-none"></div>
+      <div class="absolute inset-0 bg-radial-gradient from-transparent via-black/20 to-black/60 pointer-events-none"></div>
+
+      <!-- TOP-LEFT & TOP-CENTER HUD -->
+      <div class="absolute top-0 left-0 right-0 p-6 flex items-center justify-between z-10 pointer-events-auto">
+        <!-- Title & Breadcrumb HUD -->
+        <div class="flex items-center space-x-3.5">
+          <button class="w-10 h-10 rounded-full bg-black/40 hover:bg-black/70 backdrop-blur-md border border-white/10 flex items-center justify-center text-white/90 hover:text-white transition shadow-lg">
+            <i class="ph ph-arrow-left text-xl"></i>
+          </button>
+
+          <div class="flex items-baseline space-x-3">
+            <h1 class="text-xl font-bold tracking-tight text-white drop-shadow-md">星际穿越 (2014)</h1>
+            <!-- Active Pill -->
+            <span class="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-brand/20 text-[#55B948] border border-[#55B948]/35 backdrop-blur-md">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#55B948] animate-pulse"></span>
+              <span>全部连播 · Part 2/3</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Secondary HUD badges (Time, Resolution) -->
+        <div class="flex items-center space-x-3 text-xs text-white/70">
+          <div class="flex items-center space-x-1.5 bg-black/40 backdrop-blur-md border border-white/10 px-3 py-1 rounded-full">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span class="font-mono">4K HDR · 直接播放</span>
+          </div>
+          <div class="font-mono text-white/60 bg-black/40 backdrop-blur-md border border-white/10 px-2.5 py-1 rounded-full">
+            15:04 · 预计 15:35 结束
+          </div>
+        </div>
+      </div>
+
+      <!-- CENTER Film Dialogue Subtitle -->
+      <div class="absolute bottom-28 left-0 right-0 text-center pointer-events-none px-8">
+        <p class="inline-block text-xl md:text-2xl font-medium text-white/95 tracking-wider px-5 py-1.5 rounded-lg bg-black/40 backdrop-blur-sm border border-white/5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+          不要温和地走进那个良夜
+        </p>
+      </div>
+
+      <!-- BOTTOM Timeline and Compact HUD -->
+      <div class="absolute bottom-0 left-0 right-0 p-6 pt-12 bg-gradient-to-t from-black/95 via-black/60 to-transparent z-10">
+        <!-- Progress Bar & Multi-Segment Visual Breakdown -->
+        <div class="group relative w-full mb-3 cursor-pointer">
+          <!-- Segment Markers and Progress Rail -->
+          <div class="relative w-full h-1.5 bg-white/20 rounded-full overflow-hidden backdrop-blur-sm group-hover:h-2.5 transition-all duration-200">
+            <!-- Amber Disk-Cache Buffer Bar (simulated buffer) -->
+            <div class="absolute left-0 top-0 bottom-0 bg-amber-500/50 rounded-full" style="width: 78%;"></div>
+            <!-- Green Played Bar -->
+            <div class="absolute left-0 top-0 bottom-0 bg-[#55B948] rounded-full shadow-[0_0_12px_rgba(85,185,72,0.8)]" style="width: 57.8%;"></div>
+          </div>
+          <!-- Current Scrubber Thumb -->
+          <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-white border-2 border-[#55B948] rounded-full shadow-lg opacity-90 group-hover:scale-125 transition-transform" style="left: 57.8%;"></div>
+        </div>
+
+        <!-- Controls & Timestamps Bar -->
+        <div class="flex items-center justify-between text-xs">
+          <!-- Left Time & Controls -->
+          <div class="flex items-center space-x-4">
+            <button class="text-white/80 hover:text-white transition">
+              <i class="ph-fill ph-play text-lg"></i>
+            </button>
+            <button class="text-white/80 hover:text-white transition">
+              <i class="ph ph-skip-back text-base"></i>
+            </button>
+            <button class="text-white/80 hover:text-white transition">
+              <i class="ph ph-skip-forward text-base"></i>
+            </button>
+            <div class="font-mono text-white/90 text-xs tracking-wider flex items-center space-x-1">
+              <span class="text-[#55B948] font-semibold">00:18:24</span>
+              <span class="text-white/40">/</span>
+              <span class="text-white/60">00:31:47</span>
+              <span class="text-white/30 text-[10px] ml-1.5 font-sans">(本段剩余 13:23)</span>
+            </div>
+          </div>
+
+          <!-- Bottom Action Pills -->
+          <div class="flex items-center space-x-2">
+            <!-- Active indicator for drawer trigger -->
+            <button class="px-2.5 py-1 rounded-md bg-[#55B948]/20 border border-[#55B948] text-[#55B948] text-xs font-medium flex items-center space-x-1.5 shadow-sm">
+              <i class="ph ph-stack text-sm"></i>
+              <span>多段媒体 (Part 2/3)</span>
+            </button>
+            <button class="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 text-xs flex items-center space-x-1 transition">
+              <i class="ph ph-subtitles text-sm"></i>
+              <span>简中 ASS</span>
+            </button>
+            <button class="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 text-xs flex items-center space-x-1 transition">
+              <i class="ph ph-speaker-high text-sm"></i>
+              <span>国语/原声</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- RIGHT ~34% (380px wide): Frosted Glass Side-Sheet Drawer       -->
+    <!-- Style: #171B1D at 88% opacity, 24px backdrop blur, 1px #30373A -->
+    <!-- ============================================================== -->
+    <aside
+      class="relative w-[380px] h-full flex-shrink-0 flex flex-col z-30 shadow-[ -12px_0_36px_rgba(0,0,0,0.7) ]"
+      style="background-color: rgba(23, 27, 29, 0.88); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-left: 1px solid #30373A;"
+    >
+      <!-- 1. Drawer Header -->
+      <div class="px-5 py-4 border-b border-[#30373A] flex items-center justify-between flex-shrink-0">
+        <div class="flex items-center space-x-2.5">
+          <div class="w-2.5 h-2.5 rounded-full bg-[#55B948] shadow-[0_0_8px_rgba(85,185,72,0.8)]"></div>
+          <h2 class="text-base font-bold text-white tracking-tight">播放选项</h2>
+          <span class="text-xs px-2 py-0.5 rounded bg-white/10 text-white/60 font-mono">3 个分段</span>
+        </div>
+
+        <div class="flex items-center space-x-2">
+          <!-- Action button: 编辑队列 (teal/green outline chip) -->
+          <button class="px-2.5 py-1 rounded text-xs font-medium text-[#55B948] border border-[#55B948]/50 hover:border-[#55B948] hover:bg-[#55B948]/10 transition flex items-center space-x-1">
+            <span>编辑队列</span>
+            <i class="ph ph-pencil-simple text-xs"></i>
+          </button>
+          <!-- Close button -->
+          <button class="w-7 h-7 rounded-lg hover:bg-white/10 text-white/60 hover:text-white flex items-center justify-center transition" title="关闭抽屉">
+            <i class="ph ph-x text-base"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Scrollable Body Content -->
+      <div class="flex-1 overflow-y-auto drawer-scroll px-5 py-4 space-y-4">
+
+        <!-- 2. Segmented Mode Switcher ('播放方式') -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-medium text-white/70">播放方式</span>
+            <span class="text-[11px] text-white/40">多段媒体连播规则</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1 bg-[#0c0f11]/90 p-1 rounded-lg border border-[#30373A]">
+            <!-- 全部连播 (Selected, filled Emby Green #55B948) -->
+            <button class="py-1.5 px-2 rounded-md text-xs font-semibold bg-[#55B948] text-black shadow-md flex items-center justify-center space-x-1 transition">
+              <i class="ph-bold ph-arrows-clockwise text-xs"></i>
+              <span>全部连播</span>
+            </button>
+            <!-- 仅编号段 -->
+            <button class="py-1.5 px-2 rounded-md text-xs font-medium text-white/70 hover:text-white hover:bg-white/5 transition flex items-center justify-center">
+              <span>仅编号段</span>
+            </button>
+            <!-- 单文件 -->
+            <button class="py-1.5 px-2 rounded-md text-xs font-medium text-white/70 hover:text-white hover:bg-white/5 transition flex items-center justify-center">
+              <span>单文件</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 3. '本次播放' Summary Card -->
+        <div class="bg-[#111416] border border-[#30373A] rounded-xl p-3.5 space-y-1.5 shadow-inner">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-white/60 flex items-center space-x-1.5">
+              <i class="ph ph-film-slate text-[#55B948]"></i>
+              <span>本次播放预览（起播行至队尾）</span>
+            </span>
+            <span class="text-[10px] text-[#55B948] font-mono bg-[#55B948]/10 px-1.5 py-0.5 rounded border border-[#55B948]/20">待播 2 段</span>
+          </div>
+          <!-- Value in JetBrains Mono -->
+          <div class="font-mono text-sm font-semibold text-white tracking-wide flex items-baseline space-x-2">
+            <span>2 个文件</span>
+            <span class="text-white/30">·</span>
+            <span class="text-emerald-300">预计总时长 40:18</span>
+          </div>
+          <div class="text-[11px] text-white/40 flex items-center justify-between pt-1 border-t border-white/5 font-mono">
+            <span>整片完整 3 文件总计时:</span>
+            <span class="text-white/60">1:31:28</span>
+          </div>
+        </div>
+
+        <!-- 4. File Selection List (3 verified physical files in same directory) -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-medium text-white/70">媒体段落列表</span>
+            <span class="text-[10px] text-white/40 font-mono">同目录物理匹配</span>
+          </div>
+
+          <!-- Row 1: 第 1 段 · 无编号主文件 (已播放) -->
+          <div class="group relative bg-[#111416]/70 hover:bg-[#111416] border border-[#30373A]/80 hover:border-white/20 rounded-xl p-3 transition cursor-pointer">
+            <div class="flex items-start justify-between">
+              <div class="space-y-1">
+                <div class="flex items-center space-x-2">
+                  <span class="text-xs font-medium text-white/90">第 1 段 · 无编号主文件</span>
+                </div>
+                <!-- Safe basename only in mono -->
+                <div class="flex items-center space-x-2">
+                  <code class="font-mono text-xs text-white/50 bg-black/40 px-1.5 py-0.5 rounded border border-white/5">样片.mp4</code>
+                  <span class="font-mono text-xs text-white/40">51:10</span>
+                </div>
+              </div>
+              <!-- Green check badge '已播放' -->
+              <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#55B948]/15 text-[#55B948] border border-[#55B948]/30">
+                <i class="ph-bold ph-check text-[10px]"></i>
+                <span>已播放</span>
+              </span>
+            </div>
+            <!-- Subtitle progress track (100% finished) -->
+            <div class="w-full bg-white/10 h-1 rounded-full mt-2.5 overflow-hidden">
+              <div class="bg-[#55B948]/70 h-full w-full rounded-full"></div>
+            </div>
+          </div>
+
+          <!-- Row 2: Highlighted active/selected row with #55B948 border & subtle green glow -->
+          <div
+            class="group relative bg-[#141b16] rounded-xl p-3 transition cursor-pointer"
+            style="border: 1px solid #55B948; box-shadow: 0 0 16px rgba(85, 185, 72, 0.22), inset 0 0 12px rgba(85, 185, 72, 0.08);"
+          >
+            <!-- Left Active Indicator Strip -->
+            <div class="absolute left-0 top-3 bottom-3 w-1 bg-[#55B948] rounded-r"></div>
+
+            <div class="pl-1.5">
+              <div class="flex items-start justify-between">
+                <div class="space-y-1">
+                  <div class="flex items-center space-x-2">
+                    <span class="text-xs font-bold text-white">第 2 段 · 编号段 1</span>
+                    <span class="text-[10px] px-1.5 py-0.2 rounded bg-[#55B948]/20 text-[#55B948] font-mono">起播点</span>
+                  </div>
+                  <!-- Safe basename only in mono -->
+                  <div class="flex items-center space-x-2">
+                    <code class="font-mono text-xs text-emerald-300 font-semibold bg-black/60 px-1.5 py-0.5 rounded border border-[#55B948]/30">样片-part1.mp4</code>
+                    <span class="font-mono text-xs text-white/80 font-medium">31:47</span>
+                  </div>
+                </div>
+                <!-- Badge '▶ 当前选中 · 观看中 18:24' -->
+                <span class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#55B948] text-black shadow-sm">
+                  <i class="ph-fill ph-play text-[10px]"></i>
+                  <span>观看中 18:24</span>
+                </span>
+              </div>
+
+              <!-- Active progress bar showing 18:24 of 31:47 (~57.8%) -->
+              <div class="mt-2.5 space-y-1">
+                <div class="w-full bg-black/40 h-1.5 rounded-full overflow-hidden border border-white/5">
+                  <div class="bg-[#55B948] h-full rounded-full" style="width: 57.8%;"></div>
+                </div>
+                <div class="flex justify-between text-[10px] font-mono text-white/50">
+                  <span class="text-[#55B948]">18:24</span>
+                  <span>剩余 13:23</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Row 3: 第 3 段 · 编号段 2 (未播放) -->
+          <div class="group relative bg-[#111416]/70 hover:bg-[#111416] border border-[#30373A]/80 hover:border-white/20 rounded-xl p-3 transition cursor-pointer">
+            <div class="flex items-start justify-between">
+              <div class="space-y-1">
+                <div class="flex items-center space-x-2">
+                  <span class="text-xs font-medium text-white/75 group-hover:text-white">第 3 段 · 编号段 2</span>
+                </div>
+                <!-- Safe basename only in mono -->
+                <div class="flex items-center space-x-2">
+                  <code class="font-mono text-xs text-white/50 bg-black/40 px-1.5 py-0.5 rounded border border-white/5">样片-part2.mp4</code>
+                  <span class="font-mono text-xs text-white/40">08:30</span>
+                </div>
+              </div>
+              <!-- Muted badge '未播放' -->
+              <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/5 text-white/40 border border-white/10">
+                <span>未播放</span>
+              </span>
+            </div>
+            <!-- Subtitle progress track (0%) -->
+            <div class="w-full bg-white/10 h-1 rounded-full mt-2.5 overflow-hidden">
+              <div class="bg-transparent h-full w-0"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Helper caption -->
+        <div class="p-2.5 rounded-lg bg-black/30 border border-white/5 flex items-start space-x-2 text-[11px] leading-relaxed text-white/50">
+          <i class="ph ph-info text-sm text-white/60 flex-shrink-0 mt-0.5"></i>
+          <p>点击文件行仅切换起播起点；自动接段均从下一文件 00:00 开始。</p>
+        </div>
+
+      </div>
+
+      <!-- 6. Pinned Drawer Footer -->
+      <div class="p-4 border-t border-[#30373A] bg-[#111416]/95 flex-shrink-0 space-y-2.5">
+        <!-- Top row of 2 navigation buttons: [⏮ 上一段 (Part 1)] and [下一段 (Part 3) ⏭] -->
+        <div class="grid grid-cols-2 gap-2">
+          <button class="py-2 px-3 rounded-lg bg-surface-card hover:bg-surface-hover border border-[#30373A] text-xs font-medium text-white/80 hover:text-white transition flex items-center justify-center space-x-1.5 active:scale-[0.98]">
+            <i class="ph ph-skip-back text-sm"></i>
+            <span>上一段 (Part 1)</span>
+          </button>
+          <button class="py-2 px-3 rounded-lg bg-surface-card hover:bg-surface-hover border border-[#30373A] text-xs font-medium text-white/80 hover:text-white transition flex items-center justify-center space-x-1.5 active:scale-[0.98]">
+            <span>下一段 (Part 3)</span>
+            <i class="ph ph-skip-forward text-sm"></i>
+          </button>
+        </div>
+
+        <!-- Primary CTA: '▶ 从第 2 段播放 (00:00 起播)' (#55B948) -->
+        <button class="w-full py-2.5 px-4 rounded-lg bg-[#55B948] hover:bg-[#489f3c] text-black font-semibold text-xs tracking-wide shadow-[0_2px_12px_rgba(85,185,72,0.35)] transition flex items-center justify-center space-x-2 active:scale-[0.99]">
+          <i class="ph-fill ph-play text-sm"></i>
+          <span>从第 2 段播放 (00:00 起播)</span>
+        </button>
+
+        <!-- Secondary CTA: '继续当前断点 (18:24)' -->
+        <button class="w-full py-2 px-4 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-white/90 font-medium text-xs transition flex items-center justify-center space-x-1.5 active:scale-[0.99]">
+          <i class="ph ph-arrow-counter-clockwise text-xs text-[#55B948]"></i>
+          <span>继续当前断点 (18:24)</span>
+        </button>
+      </div>
+
+    </aside>
+
+  </div>
+</body>
+</html>

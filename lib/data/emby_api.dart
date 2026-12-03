@@ -15,6 +15,8 @@ import '../library/library_browse_state.dart' as browse;
 import '../library/library_content_profile.dart';
 import '../models/emby_models.dart';
 import '../playback/cache/playback_cache_policy.dart';
+import '../playback/multipart_media.dart';
+import '../playback/multipart_history.dart';
 import '../playback/strm_direct_play_policy.dart';
 import '../playback/playback_resource_request.dart';
 import '../realtime/emby_websocket_client.dart';
@@ -144,18 +146,21 @@ class EmbyApi {
   static const clientVersion = '1.0.0';
   static const _listItemFields =
       'PrimaryImageAspectRatio,DateCreated,OfficialRating,CommunityRating,'
-      'RunTimeTicks,ProductionYear,ParentId,Path,Container,Tags';
+      'RunTimeTicks,ProductionYear,ParentId,Path,Container,Tags,PartCount';
   static const _detailItemFields =
       'Overview,Genres,Tags,People,MediaSources,MediaStreams,'
       'PrimaryImageAspectRatio,'
       'DateCreated,OfficialRating,CommunityRating,RunTimeTicks,'
-      'ProductionYear,ProviderIds,ParentId,Path,Container,Chapters,Trickplay';
+      'ProductionYear,ProviderIds,ParentId,Path,Container,Chapters,Trickplay,PartCount';
 
   final EmbySession session;
   ServerScope get scope => ServerScope.fromSession(session);
   final BrowseCacheRepository? browseCache;
   final BrowseCacheState browseState = BrowseCacheState();
   final Map<String, int> _browseRequestVersions = {};
+  final Map<String, MultipartMedia> _knownMultipart = {};
+  late final multipartHistory = MultipartHistory(scope);
+  final Map<String, Future<MultipartMedia>> _multipartRequests = {};
   final String _deviceName;
   final Dio _dio;
   final DownloadConnectionManager _downloadConnections;
@@ -553,6 +558,44 @@ class EmbyApi {
     },
   );
 
+  Future<List<EmbyItem>> getNextUpItems({int limit = 20}) async {
+    final response = await _request(
+      () => _browseGet(
+        '/Shows/NextUp',
+        queryParameters: {
+          'UserId': session.userId,
+          'Limit': limit,
+          'Fields': _listItemFields,
+          'EnableUserData': true,
+          'EnableImages': true,
+        },
+        cachedOnly: browseState.offline,
+        trackConnectivity: false,
+        options: Options(receiveTimeout: const Duration(seconds: 4)),
+      ),
+    );
+    return _parseLibraryPage(response.data).items;
+  }
+
+  Future<List<EmbyItem>> getSimilarItems(
+    String itemId, {
+    int limit = 16,
+  }) async {
+    final response = await _request(
+      () => _browseGet(
+        '/Items/${Uri.encodeComponent(itemId)}/Similar',
+        queryParameters: {
+          'UserId': session.userId,
+          'Limit': limit,
+          'Fields': _listItemFields,
+        },
+        cachedOnly: browseState.offline,
+        trackConnectivity: false,
+      ),
+    );
+    return _parseLibraryPage(response.data).items;
+  }
+
   Future<List<EmbyItem>> getLatestItems({String? parentId, int limit = 24}) =>
       _getItemPage(
         '/Users/${session.userId}/Items/Latest',
@@ -797,7 +840,10 @@ class EmbyApi {
     );
   }
 
-  EmbyItemPage _parseLibraryPage(dynamic responseData) {
+  EmbyItemPage _parseLibraryPage(
+    dynamic responseData, {
+    bool fromCache = false,
+  }) {
     final data = _map(responseData);
     final rawItems = responseData is List
         ? responseData
@@ -815,6 +861,7 @@ class EmbyApi {
       items: items,
       totalRecordCount: total,
       rawItemCount: rawItems.length,
+      fromCache: fromCache,
     );
   }
 
@@ -823,25 +870,30 @@ class EmbyApi {
     int startIndex = 0,
     int limit = 60,
     SearchItemType itemType = SearchItemType.all,
+    bool? cachedOnly,
   }) async {
     final query = term.trim();
     if (query.isEmpty) {
       return const EmbyItemPage(items: [], totalRecordCount: 0);
     }
+    final people = itemType == SearchItemType.person;
     final response = await _request(
       () => _browseGet(
-        '/Users/${session.userId}/Items',
+        people ? '/Persons' : '/Users/${session.userId}/Items',
         queryParameters: {
+          if (people) 'UserId': session.userId,
           'SearchTerm': query,
           'StartIndex': startIndex,
           'Limit': limit,
-          'Recursive': true,
-          'IncludeItemTypes': itemType.apiValue,
+          if (!people) 'Recursive': true,
+          if (!people) 'IncludeItemTypes': itemType.apiValue,
           'Fields': _listItemFields,
           'EnableUserData': true,
           'EnableImages': true,
           'EnableTotalRecordCount': true,
         },
+        cachedOnly: cachedOnly ?? browseState.offline,
+        trackConnectivity: !people,
       ),
     );
     final data = _map(response.data);
@@ -859,6 +911,7 @@ class EmbyApi {
       items: items,
       totalRecordCount: total,
       rawItemCount: rawItems.length,
+      fromCache: response.extra['offlineSnapshot'] == true,
     );
   }
 
@@ -933,6 +986,121 @@ class EmbyApi {
       ),
     );
     return EmbyItem.fromJson(_map(response.data));
+  }
+
+  MultipartMedia? knownMultipart(String itemId) => _knownMultipart[itemId];
+
+  int? confirmedPartCount(String itemId) {
+    final media = _knownMultipart[itemId];
+    return media != null && !media.incomplete ? media.parts.length : null;
+  }
+
+  Future<List<EmbyItem>> getAdditionalParts(String itemId) async {
+    final response = await _request(
+      () => _dio.get<dynamic>(
+        '/Videos/${Uri.encodeComponent(itemId)}/AdditionalParts',
+        queryParameters: {
+          'UserId': session.userId,
+          'Fields': _detailItemFields,
+          'EnableUserData': true,
+        },
+      ),
+    );
+    final items = response.data is List
+        ? response.data as List
+        : _map(response.data)['Items'];
+    if (items is! List || items.any((item) => item is! Map)) {
+      throw const EmbyApiException('服务器未返回有效的分段列表');
+    }
+    return items.map((item) => EmbyItem.fromJson(_map(item))).toList();
+  }
+
+  Future<MultipartMedia> findMultipartMedia(
+    EmbyItem item, {
+    bool hasDetails = false,
+    bool refresh = false,
+  }) {
+    final known = _knownMultipart[item.id];
+    final root = known?.root ?? item;
+    if (!refresh && known != null && !known.incomplete) {
+      return Future.value(known);
+    }
+    final active = _multipartRequests[root.id];
+    if (active != null) return active;
+    MultipartLookupUnavailable lookupFailure(EmbyApiException error) =>
+        MultipartLookupUnavailable(
+          retryable:
+              error.isConnectionFailure ||
+              (error.statusCode ?? 0) >= 500 ||
+              error.statusCode == 429,
+        );
+    Future<MultipartMedia> discover() async {
+      Future<EmbyItem> readDetails(String id) async {
+        try {
+          final detail = await getItem(id);
+          if (detail.id != id || !detail.canPlay) {
+            throw const MultipartLookupUnavailable();
+          }
+          return detail;
+        } on EmbyApiException catch (error) {
+          throw lookupFailure(error);
+        }
+      }
+
+      try {
+        final detail = hasDetails && root.id == item.id && !refresh
+            ? item
+            : await readDetails(root.id);
+        final resolved = detail.copyWith(
+          partCount: detail.partCount ?? root.partCount,
+        );
+        if (!resolved.canPlay || !resolved.isPlayable) {
+          throw const MultipartLookupUnavailable();
+        }
+        final canProbe =
+            hasMultipartDiscoveryHint(resolved) ||
+            (resolved.partCount == null &&
+                (resolved.path != null || resolved.mediaSources.isNotEmpty));
+        if (!canProbe) return MultipartMedia(root: resolved, parts: [resolved]);
+        final media = await discoverMultipartMedia(
+          resolved,
+          getItem: readDetails,
+          getParts: (id) async {
+            try {
+              return await getAdditionalParts(id);
+            } on EmbyApiException catch (error) {
+              throw lookupFailure(error);
+            }
+          },
+        );
+        if (!_disposed && media.isMultipart) {
+          for (final file in media.parts) {
+            _knownMultipart[file.id] = media;
+          }
+        }
+        return media;
+      } on MultipartLookupUnavailable catch (error) {
+        if (known != null) {
+          return MultipartMedia(
+            root: known.root,
+            parts: known.parts,
+            incomplete: true,
+            retryable: error.retryable,
+          );
+        }
+        return MultipartMedia(
+          root: root,
+          parts: [root],
+          incomplete: hasMultipartDiscoveryHint(root),
+          retryable: error.retryable,
+        );
+      } finally {
+        _multipartRequests.remove(root.id);
+      }
+    }
+
+    final pending = Future<MultipartMedia>.microtask(discover);
+    return _multipartRequests[root.id] = pending;
   }
 
   Future<EmbyItemPage> getPersonItems({
@@ -1016,6 +1184,76 @@ class EmbyApi {
       },
     );
     return {for (final item in items) item.id: item.userData};
+  }
+
+  Future<Map<String, EmbyItem>> getOfflineSyncItems(
+    Iterable<String> itemIds,
+  ) async {
+    final ids = itemIds.where((id) => id.isNotEmpty).toSet();
+    if (ids.isEmpty) return const {};
+    final response = await _request(
+      () => _dio.get<dynamic>(
+        '/Users/${Uri.encodeComponent(session.userId)}/Items',
+        queryParameters: {
+          'Ids': ids.join(','),
+          'Fields': 'UserData,PartCount,MediaSources,Path,RunTimeTicks',
+          'EnableUserData': true,
+        },
+      ),
+    );
+    final page = _parseLibraryPage(response.data);
+    return {for (final item in page.items) item.id: item};
+  }
+
+  Future<void> rememberMultipartSelection(
+    MultipartSelection selection, {
+    required Duration position,
+    required Duration duration,
+    required String? version,
+  }) async {
+    Duration? local;
+    // Same nonzero position and update time on separate verified files is
+    // observable evidence of shared account data. A missing result alone says
+    // nothing about the server's resume thresholds.
+    if (position > Duration.zero &&
+        position < duration &&
+        version != null &&
+        !selection.media.incomplete) {
+      final previous = await multipartHistory.get(selection.media.root.id);
+      var keepLocal = previous?.localPosition != null &&
+          previous?.partId == selection.current.id && previous?.sourceId == version;
+      try {
+        final files = await getOfflineSyncItems(
+          selection.media.parts.map((part) => part.id),
+        ).timeout(const Duration(seconds: 2));
+        final current = files[selection.current.id];
+        if (current != null) {
+          final sources = selection.media.sourcesFor(selection.current);
+          final versionAvailable = current.mediaSources.isEmpty ||
+              sources.filter(current.mediaSources).any((source) => source.id == version);
+          final date = current.userData.lastPlayedDate;
+          final shared = date != null && current.resumePosition > Duration.zero &&
+              files.values.any((other) => other.id != current.id &&
+                  other.userData.lastPlayedDate == date &&
+                  other.resumePosition == current.resumePosition);
+          keepLocal = current.canPlay && versionAvailable && (keepLocal || shared);
+        }
+      } on EmbyApiException catch (error) {
+        if (error.isAuthenticationFailure || error.statusCode == 404) {
+          keepLocal = false;
+        }
+      } on TimeoutException {
+        // An earlier verified fallback remains usable during a temporary outage.
+      }
+      if (keepLocal) local = position;
+    }
+    if (!_disposed) {
+      await multipartHistory.save(
+        selection,
+        version,
+        observedSharedPosition: local,
+      );
+    }
   }
 
   EmbyImageRequest? imageRequest(
@@ -1111,6 +1349,8 @@ class EmbyApi {
     required CancelToken cancelToken,
     required bool Function() isCurrent,
     String? mediaSourceId,
+    int? startTimeTicks,
+    PhysicalPlaybackSources? physicalSources,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
@@ -1119,6 +1359,8 @@ class EmbyApi {
     bool knownStrm = false,
     StrmTrace? trace,
   }) async {
+    final effectiveStart =
+        startTimeTicks ?? item.userData.playbackPositionTicks;
     trace ??= StrmTrace();
     final diagnosticTrace = trace;
     final clock = Stopwatch()..start();
@@ -1178,14 +1420,23 @@ class EmbyApi {
           PlaybackResolveFailure.serverDenied,
         );
       }
-      detail = EmbyItem.fromJson(data);
-      if (detail!.id != item.id) {
+      final value = EmbyItem.fromJson(data);
+      if (value.id != item.id) {
         throw const PlaybackResolveException(
           PlaybackResolveFailure.sourceIdentityConflict,
         );
       }
-      return detail!;
+      return detail = value.copyWith(
+        mediaSources: physicalSources?.filter(value.mediaSources),
+      );
     }
+
+    List<PlaybackMediaSource> forFile(List<PlaybackMediaSource> sources) =>
+        physicalSources?.filter(
+          sources,
+          detailSources: detail?.mediaSources ?? const [],
+        ) ??
+        sources;
 
     String? selectedId = mediaSourceId;
     PlaybackMediaSource? selected;
@@ -1199,7 +1450,7 @@ class EmbyApi {
         audioStreamIndex: audioStreamIndex,
         subtitleStreamIndex: subtitleStreamIndex,
         subtitleDisabled: subtitleDisabled,
-        startTimeTicks: item.userData.playbackPositionTicks,
+        startTimeTicks: effectiveStart,
       );
       for (var attempt = 0; attempt < payloads.length; attempt++) {
         final requestNumber = diagnosticTrace.nextRequest();
@@ -1221,6 +1472,10 @@ class EmbyApi {
             () => _dio.post<dynamic>(
               '/Items/${Uri.encodeComponent(item.id)}/PlaybackInfo',
               data: payloads[attempt],
+              queryParameters: {
+                'UserId': session.userId,
+                'StartTimeTicks': effectiveStart,
+              },
               cancelToken: cancelToken,
               options: Options(
                 sendTimeout: remaining(),
@@ -1245,9 +1500,12 @@ class EmbyApi {
 
     try {
       check();
-      if (item.mediaSources.isNotEmpty) {
+      final initialSources = forFile(item.mediaSources);
+      if (initialSources.isNotEmpty &&
+          (selectedId == null ||
+              initialSources.any((source) => source.id == selectedId))) {
         selected = StrmDirectPlayPolicy.selectOnce(
-          item.mediaSources,
+          initialSources,
           requestedId: selectedId,
         );
         selectedId = selected.id;
@@ -1275,7 +1533,7 @@ class EmbyApi {
             selected,
             freshDetail: value,
           );
-        } else if (selectedId != null) {
+        } else if (selectedId != null && physicalSources == null) {
           throw const PlaybackResolveException(
             PlaybackResolveFailure.sourceMissing,
           );
@@ -1285,7 +1543,7 @@ class EmbyApi {
         final identification = await strict();
         StrmDirectPlayPolicy.checkError(identification.errorCode);
         selected = StrmDirectPlayPolicy.selectOnce(
-          identification.mediaSources,
+          forFile(identification.mediaSources),
           requestedId: selectedId,
         );
         selectedId = selected.id;
@@ -1309,6 +1567,7 @@ class EmbyApi {
         final info = await getPlaybackInfo(
           item,
           mediaSourceId: selectedId,
+          startTimeTicks: effectiveStart,
           audioStreamIndex: audioStreamIndex,
           subtitleStreamIndex: subtitleStreamIndex,
           subtitleDisabled: subtitleDisabled,
@@ -1321,19 +1580,22 @@ class EmbyApi {
         check();
         StrmDirectPlayPolicy.checkError(info.errorCode);
         selected = StrmDirectPlayPolicy.fixedSource(
-          info.mediaSources,
+          forFile(info.mediaSources),
           selectedId!,
         );
         if (!StrmDirectPlayPolicy.hasStrmEvidence(selected)) {
-          return getPlaybackPlan(
+          return await getPlaybackPlan(
             item,
             mediaSourceId: selectedId,
+            startTimeTicks: effectiveStart,
+            physicalSources: physicalSources,
             audioStreamIndex: audioStreamIndex,
             subtitleStreamIndex: subtitleStreamIndex,
             subtitleDisabled: subtitleDisabled,
             maxStreamingBitrate: maxStreamingBitrate,
             forceTranscode: forceTranscode,
-            authorizedInfo: info,
+            authorizedInfo: info.withSources(forFile(info.mediaSources)),
+            sourceDetail: detail,
             progressiveIdentity: PlaybackResourceIdentity(
               scope: ServerScope.fromSession(session),
               apiSession: this,
@@ -1356,7 +1618,7 @@ class EmbyApi {
       var resolution = 'detail_direct';
       if (availableSources.isEmpty && strictInfo != null) {
         // Older servers may expose sources only in the identification response.
-        availableSources = strictInfo!.mediaSources;
+        availableSources = forFile(strictInfo!.mediaSources);
         playSessionId = strictInfo!.playSessionId;
         resolution = 'playback_info';
       }
@@ -1369,7 +1631,7 @@ class EmbyApi {
           !selected.path!.startsWith(RegExp(r'https?://'))) {
         final info = await strict();
         StrmDirectPlayPolicy.checkError(info.errorCode);
-        availableSources = info.mediaSources;
+        availableSources = forFile(info.mediaSources);
         selected = StrmDirectPlayPolicy.fixedSource(
           availableSources,
           selectedId,
@@ -1404,6 +1666,11 @@ class EmbyApi {
         ),
         embyServer: Uri.parse(session.serverUrl),
         playSessionId: playSessionId,
+        duration: _playbackDuration(
+          item: item,
+          source: selected,
+          physicalSources: physicalSources,
+        ),
       );
       return PlaybackPlan(
         uri: Uri.parse('embyinput://pending'),
@@ -1440,6 +1707,8 @@ class EmbyApi {
     required PlaybackResourceIdentity identity,
     required CancelToken cancelToken,
     required bool Function() isCurrent,
+    int? startTimeTicks,
+    PhysicalPlaybackSources? physicalSources,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
@@ -1507,19 +1776,30 @@ class EmbyApi {
           PlaybackResolveFailure.sourceIdentityConflict,
         );
       }
-      return detail = value;
+      if (!value.canPlay) {
+        throw const PlaybackResolveException(
+          PlaybackResolveFailure.serverDenied,
+        );
+      }
+      return detail = value.copyWith(
+        mediaSources: physicalSources?.filter(value.mediaSources),
+      );
     }
 
     try {
       checkCurrent();
       var classification = SourceClassification.unknown;
-      if (item.mediaSources.isNotEmpty) {
+      final initial =
+          physicalSources?.filter(item.mediaSources) ?? item.mediaSources;
+      if (initial.isNotEmpty &&
+          (physicalSources == null ||
+              initial.any((source) => source.id == identity.sourceId))) {
         final source = StrmDirectPlayPolicy.fixedSource(
-          item.mediaSources,
+          initial,
           identity.sourceId,
         );
         classification = StrmDirectPlayPolicy.classify(source);
-        if (item.mediaSources.length == 1 &&
+        if (initial.length == 1 &&
             item.path?.toLowerCase().endsWith('.strm') == true) {
           classification = SourceClassification.confirmedStrm;
         }
@@ -1547,7 +1827,7 @@ class EmbyApi {
         audioStreamIndex: audioStreamIndex,
         subtitleStreamIndex: subtitleStreamIndex,
         subtitleDisabled: subtitleDisabled,
-        startTimeTicks: item.userData.playbackPositionTicks,
+        startTimeTicks: startTimeTicks ?? item.userData.playbackPositionTicks,
       );
       for (var index = 0; index < bodies.length; index++) {
         checkCurrent();
@@ -1556,6 +1836,11 @@ class EmbyApi {
           response = await _dio.post<dynamic>(
             '/Items/${Uri.encodeComponent(item.id)}/PlaybackInfo',
             data: bodies[index],
+            queryParameters: {
+              'UserId': session.userId,
+              'StartTimeTicks':
+                  startTimeTicks ?? item.userData.playbackPositionTicks,
+            },
             cancelToken: requestCancellation,
             options: options(),
           );
@@ -1571,7 +1856,11 @@ class EmbyApi {
         final info = PlaybackInfoResult.fromJson(_map(response.data));
         StrmDirectPlayPolicy.checkError(info.errorCode);
         var source = StrmDirectPlayPolicy.fixedSource(
-          info.mediaSources,
+          physicalSources?.filter(
+                info.mediaSources,
+                detailSources: detail?.mediaSources ?? const [],
+              ) ??
+              info.mediaSources,
           identity.sourceId,
         );
         StrmDirectPlayPolicy.requireNoServerResource(source);
@@ -1591,6 +1880,11 @@ class EmbyApi {
           identity: identity,
           embyServer: Uri.parse(session.serverUrl),
           playSessionId: info.playSessionId,
+          duration: _playbackDuration(
+            item: item,
+            source: source,
+            physicalSources: physicalSources,
+          ),
         );
       }
       throw const PlaybackResolveException(PlaybackResolveFailure.serverError);
@@ -1618,19 +1912,22 @@ class EmbyApi {
     EmbyItem item, {
     int? mediaSourceIndex,
     String? mediaSourceId,
+    int? startTimeTicks,
+    PhysicalPlaybackSources? physicalSources,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
     int maxStreamingBitrate = 120000000,
     bool forceTranscode = false,
     PlaybackInfoResult? authorizedInfo,
+    EmbyItem? sourceDetail,
     PlaybackResourceIdentity? progressiveIdentity,
     StrmTrace? progressiveTrace,
   }) async {
     DiagnosticLog.instance.info(
       'playback',
       'event=playback_plan_requested '
-          'hasResume=${item.userData.playbackPositionTicks > 0} '
+          'hasResume=${(startTimeTicks ?? item.userData.playbackPositionTicks) > 0} '
           'forceTranscode=$forceTranscode',
     );
 
@@ -1639,13 +1936,19 @@ class EmbyApi {
         await getPlaybackInfo(
           item,
           mediaSourceId: mediaSourceId,
+          startTimeTicks: startTimeTicks,
           audioStreamIndex: audioStreamIndex,
           subtitleStreamIndex: subtitleStreamIndex,
           subtitleDisabled: subtitleDisabled,
           maxStreamingBitrate: maxStreamingBitrate,
           forceTranscode: forceTranscode,
         );
-    final sources = info.mediaSources;
+    final sources =
+        physicalSources?.filter(
+          info.mediaSources,
+          detailSources: sourceDetail?.mediaSources ?? const [],
+        ) ??
+        info.mediaSources;
     StrmDirectPlayPolicy.validateIdentities(sources);
     if (sources.isEmpty) {
       final suffix = info.errorCode == null ? '' : '（${info.errorCode}）';
@@ -1675,20 +1978,20 @@ class EmbyApi {
         ? null
         : subtitleStreamIndex ?? source.defaultSubtitleStreamIndex;
 
-    late final Uri uri;
+    late final Uri negotiatedUri;
     late final PlayMethod method;
     if (forceTranscode) {
       if (!source.supportsTranscoding || source.transcodingUrl == null) {
         throw const EmbyApiException('服务器没有提供可用的转码流');
       }
-      uri = _streamUri(
+      negotiatedUri = _streamUri(
         source.transcodingUrl!,
         audioStreamIndex: selectedAudio,
         subtitleStreamIndex: selectedSubtitle,
       );
       method = PlayMethod.transcode;
     } else if (_isStrmSource(source)) {
-      uri = _streamUri(
+      negotiatedUri = _streamUri(
         '${session.serverUrl}/Videos/${item.id}/stream?'
         'MediaSourceId=${Uri.encodeQueryComponent(source.id)}&Static=true',
         audioStreamIndex: selectedAudio,
@@ -1696,7 +1999,7 @@ class EmbyApi {
       );
       method = PlayMethod.directPlay;
     } else if (source.supportsDirectPlay) {
-      uri = _streamUri(
+      negotiatedUri = _streamUri(
         '${session.serverUrl}/Videos/${item.id}/stream?'
         'MediaSourceId=${Uri.encodeQueryComponent(source.id)}&Static=true',
         audioStreamIndex: selectedAudio,
@@ -1704,14 +2007,14 @@ class EmbyApi {
       );
       method = PlayMethod.directPlay;
     } else if (source.supportsDirectStream && source.directStreamUrl != null) {
-      uri = _streamUri(
+      negotiatedUri = _streamUri(
         source.directStreamUrl!,
         audioStreamIndex: selectedAudio,
         subtitleStreamIndex: selectedSubtitle,
       );
       method = PlayMethod.directStream;
     } else if (source.supportsTranscoding && source.transcodingUrl != null) {
-      uri = _streamUri(
+      negotiatedUri = _streamUri(
         source.transcodingUrl!,
         audioStreamIndex: selectedAudio,
         subtitleStreamIndex: selectedSubtitle,
@@ -1721,11 +2024,24 @@ class EmbyApi {
       throw const EmbyApiException('媒体源没有可用的播放地址');
     }
 
+    final duration = _playbackDuration(
+      item: item,
+      source: source,
+      physicalSources: physicalSources,
+    );
+    final usesServerAuthentication = _usesServerAuthentication(negotiatedUri);
+    final uri =
+        method != PlayMethod.directPlay &&
+            usesServerAuthentication &&
+            duration > Duration.zero &&
+            !source.isInfiniteStream &&
+            source.liveStreamId == null
+        ? _fullHlsTimeline(negotiatedUri)
+        : negotiatedUri;
     _logPlaybackDecision(
       method: method,
-      usesServerAuthentication: _usesServerAuthentication(uri),
+      usesServerAuthentication: usesServerAuthentication,
     );
-    final duration = _playbackDuration(item: item, source: source);
     final transportKind = classifyPlaybackTransport(
       method: method,
       uri: uri,
@@ -1795,7 +2111,16 @@ class EmbyApi {
       sourceSizeBytes: source.size,
       transportKind: transportKind,
       progressiveRequest: progressiveRequest,
-      mediaStreams: mergeMediaStreams(source.mediaStreams, item.mediaStreams),
+      mediaStreams: mergeMediaStreams(
+        source.mediaStreams,
+        physicalSources == null
+            ? item.mediaStreams
+            : (sourceDetail ?? item).mediaSources
+                      .where((detail) => detail.id == source.id)
+                      .firstOrNull
+                      ?.mediaStreams ??
+                  const [],
+      ),
       transcodingReasons: source.transcodingReasons,
       availableMediaSources: sources,
     );
@@ -1804,14 +2129,15 @@ class EmbyApi {
   Duration _playbackDuration({
     required EmbyItem item,
     required PlaybackMediaSource source,
+    PhysicalPlaybackSources? physicalSources,
   }) {
-    final itemTicks = item.runTimeTicks;
-    final sourceTicks = source.runTimeTicks;
-    final ticks = itemTicks != null && itemTicks > 0
-        ? itemTicks
-        : sourceTicks != null && sourceTicks > 0
+    if (physicalSources != null) return physicalSources.durationOf(source);
+    final sourceTicks = source.runTimeTicks ?? 0;
+    final ticks = sourceTicks > 0
         ? sourceTicks
-        : 0;
+        : item.hasAdditionalParts
+        ? 0
+        : item.runTimeTicks ?? 0;
     return Duration(microseconds: ticks ~/ 10);
   }
 
@@ -1876,6 +2202,7 @@ class EmbyApi {
   Future<PlaybackInfoResult> getPlaybackInfo(
     EmbyItem item, {
     String? mediaSourceId,
+    int? startTimeTicks,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
@@ -1887,10 +2214,12 @@ class EmbyApi {
     bool forDownload = false,
   }) async {
     final requestedSubtitleIndex = subtitleDisabled ? -1 : subtitleStreamIndex;
+    final effectiveStart =
+        startTimeTicks ?? item.userData.playbackPositionTicks;
     final commonBody = <String, dynamic>{
       'UserId': session.userId,
       'MediaSourceId': ?mediaSourceId,
-      'StartTimeTicks': item.userData.playbackPositionTicks,
+      'StartTimeTicks': effectiveStart,
       'MaxStreamingBitrate': maxStreamingBitrate,
       'AudioStreamIndex': audioStreamIndex,
       'SubtitleStreamIndex': requestedSubtitleIndex,
@@ -1907,7 +2236,7 @@ class EmbyApi {
     final minimalBody = <String, dynamic>{
       'UserId': session.userId,
       'MediaSourceId': ?mediaSourceId,
-      'StartTimeTicks': item.userData.playbackPositionTicks,
+      'StartTimeTicks': effectiveStart,
       'AudioStreamIndex': ?audioStreamIndex,
       'SubtitleStreamIndex': ?requestedSubtitleIndex,
       if (forDownload) ...{
@@ -1946,7 +2275,7 @@ class EmbyApi {
                 : Options(sendTimeout: timeout, receiveTimeout: timeout),
             queryParameters: {
               'UserId': session.userId,
-              'StartTimeTicks': item.userData.playbackPositionTicks,
+              'StartTimeTicks': effectiveStart,
             },
           ),
         );
@@ -2090,6 +2419,8 @@ class EmbyApi {
     Map<String, dynamic>? queryParameters,
     Options? options,
     CancelToken? cancelToken,
+    bool cachedOnly = false,
+    bool trackConnectivity = true,
   }) async {
     final cache = browseCache;
     final eligible =
@@ -2097,6 +2428,8 @@ class EmbyApi {
         options?.extra?['skipBrowseCache'] != true &&
         (path.startsWith('/Users/${session.userId}/Items') ||
             path == '/Users/${session.userId}/Views' ||
+            path == '/Shows/NextUp' ||
+            RegExp(r'^/Items/[^/]+/Similar$').hasMatch(path) ||
             RegExp(r'^/Shows/[^/]+/(Seasons|Episodes)$').hasMatch(path) ||
             [
               '/Genres',
@@ -2108,6 +2441,9 @@ class EmbyApi {
               '/Items/Filters2',
             ].contains(path));
     if (!eligible) {
+      if (cachedOnly) {
+        throw const EmbyApiException('此页面或分页尚未缓存，联网后可用');
+      }
       return _dio.get<dynamic>(
         path,
         queryParameters: queryParameters,
@@ -2123,6 +2459,22 @@ class EmbyApi {
     BrowseSnapshot? snapshot;
     try {
       snapshot = await cache.load(scope, key);
+      final fields = queryParameters?['Fields'];
+      if (snapshot == null &&
+          fields is String &&
+          fields.split(',').contains('PartCount')) {
+        final previousFields = fields
+            .split(',')
+            .where((field) => field != 'PartCount')
+            .join(',');
+        snapshot = await cache.load(
+          scope,
+          BrowseCacheRepository.requestKey(path, {
+            ...?queryParameters,
+            'Fields': previousFields,
+          }),
+        );
+      }
       if (snapshot != null && !_validBrowseData(snapshot.data, path)) {
         snapshot = null;
       }
@@ -2131,6 +2483,19 @@ class EmbyApi {
     }
     if (_disposed) throw StateError('Server session is closed');
     try {
+      if (cachedOnly) {
+        if (snapshot == null ||
+            browseState.authenticationRequired ||
+            cache.generation(scope) != generation) {
+          throw const EmbyApiException('此页面或分页尚未缓存，联网后可用');
+        }
+        return Response(
+          data: snapshot.data,
+          requestOptions: RequestOptions(path: path),
+          statusCode: 200,
+          extra: {'offlineSnapshot': true},
+        );
+      }
       final pendingResponse = _dio.get<dynamic>(
         path,
         queryParameters: queryParameters,
@@ -2156,7 +2521,7 @@ class EmbyApi {
         if (snapshot != null &&
             !browseState.authenticationRequired &&
             cache.generation(scope) == generation) {
-          if (isCurrent()) {
+          if (isCurrent() && trackConnectivity) {
             browseState.cached(
               key,
               snapshot,
@@ -2174,7 +2539,7 @@ class EmbyApi {
         throw const EmbyApiException('服务器返回了无效的浏览数据');
       }
       if (!isCurrent()) return response;
-      browseState.online(key, request: request);
+      if (trackConnectivity) browseState.online(key, request: request);
       try {
         await cache.save(
           scope,
@@ -2208,7 +2573,7 @@ class EmbyApi {
       }
       // Clear/account removal invalidates already-read fallback data too.
       if (cache.generation(scope) != generation) snapshot = null;
-      if (isCurrent()) {
+      if (isCurrent() && trackConnectivity) {
         browseState.cached(
           key,
           snapshot,
@@ -2315,6 +2680,24 @@ class EmbyApi {
     return uri.scheme.toLowerCase() == server.scheme.toLowerCase() &&
         uri.host.toLowerCase() == server.host.toLowerCase() &&
         uri.port == server.port;
+  }
+
+  static Uri _fullHlsTimeline(Uri uri) {
+    if (!uri.path.toLowerCase().endsWith('.m3u8')) return uri;
+    final query = Map.of(uri.queryParameters);
+    final starts = query.keys
+        .where((key) => key.toLowerCase() == 'starttimeticks')
+        .toList();
+    if (!starts.any((key) => (int.tryParse(query[key] ?? '') ?? 0) > 0)) {
+      return uri;
+    }
+    // MPV seeks in physical-file coordinates. Use the full VOD manifest so
+    // its local seek, duration and reports share the same origin.
+    for (final key in starts) {
+      query.remove(key);
+    }
+    query['StartTimeTicks'] = '0';
+    return uri.replace(queryParameters: query);
   }
 
   Uri _streamUri(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/emby_api.dart';
 import '../data/browse_refresh_binding.dart';
@@ -20,9 +21,10 @@ import 'item_detail_screen.dart';
 import 'home_shell_navigation.dart';
 import 'library_screen.dart';
 import 'photos/photo_viewer_screen.dart';
-import 'player_screen.dart';
-import 'offline_playback_entry.dart';
+import 'media_playback_launcher.dart';
+import 'media_quick_actions.dart';
 import 'widgets/media_widgets.dart';
+import 'widgets/media_skeleton.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -51,6 +53,12 @@ class _HomeScreenState extends State<HomeScreen> {
   late final RealtimeRefreshBinding _realtimeRefresh;
   late final BrowseRefreshBinding _browseRefresh;
   final Map<String, HomeLatestSection> _latestSections = {};
+  List<EmbyItem> _nextUp = const [];
+  List<EmbyItem> _localResume = const [];
+  bool _showSpotlight = true;
+  int _spotlightIndex = 0;
+  SharedPreferencesAsync get _homePreferences => SharedPreferencesAsync();
+  String get _spotlightKey => 'home.${widget.api.scope.databaseKey}.spotlight';
   int _loadGeneration = 0;
   bool _openingLibrary = false;
 
@@ -58,6 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _future = _loadHome(_loadGeneration);
+    unawaited(_loadSpotlightPreference());
     _browseRefresh = BrowseRefreshBinding(
       state: widget.api.browseState,
       refresh: _refresh,
@@ -82,6 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final future = _loadHome(generation);
     setState(() {
       _latestSections.clear();
+      _nextUp = const [];
       _future = future;
     });
     await future;
@@ -91,8 +101,116 @@ class _HomeScreenState extends State<HomeScreen> {
     final data = await widget.api.getHomeBase();
     if (mounted && generation == _loadGeneration) {
       unawaited(_loadLatestSections(data.views, generation));
+      unawaited(_loadNextUp(generation));
+      unawaited(_loadLocalResume(generation));
     }
     return data;
+  }
+
+  Future<void> _loadLocalResume(int generation) async {
+    final entries = await widget.api.multipartHistory.localCards();
+    if (mounted && generation == _loadGeneration) {
+      setState(() => _localResume = entries);
+    }
+  }
+
+  Future<void> _loadNextUp(int generation) async {
+    try {
+      final entries = await widget.api.getNextUpItems();
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _nextUp = entries);
+    } on EmbyApiException {
+      // This optional shelf has its own cache and failure boundary.
+    }
+  }
+
+  Future<void> _loadSpotlightPreference() async {
+    try {
+      final enabled = await _homePreferences.getBool(_spotlightKey);
+      if (mounted && enabled != null) setState(() => _showSpotlight = enabled);
+    } catch (_) {}
+  }
+
+  void _toggleSpotlight() {
+    setState(() => _showSpotlight = !_showSpotlight);
+    unawaited(_saveSpotlightPreference());
+  }
+
+  Future<void> _saveSpotlightPreference() async {
+    try {
+      await _homePreferences.setBool(_spotlightKey, _showSpotlight);
+    } catch (_) {}
+  }
+
+  Widget _spotlight(List<EmbyItem> entries) {
+    final index = _spotlightIndex % entries.length;
+    final featured = entries[index];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: AspectRatio(
+        aspectRatio: 2.4,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              EmbyImage(
+                request: widget.api.imageRequest(
+                  featured,
+                  type: 'Backdrop',
+                  maxWidth: 1000,
+                ),
+              ),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [Colors.black87, Colors.transparent],
+                    stops: [0, .72],
+                  ),
+                ),
+              ),
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => _openDetail(featured),
+                    icon: const Icon(Icons.info_outline),
+                    label: Text(
+                      featured.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              if (entries.length > 1)
+                Align(
+                  alignment: Alignment.topRight,
+                  child: IconButton.filledTonal(
+                    tooltip: '下一部精选',
+                    icon: const Icon(Icons.navigate_next),
+                    onPressed: () => setState(() => _spotlightIndex++),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<EmbyItem> _resumeShelf(List<EmbyItem> entries) {
+    final ids = <String>{};
+    return [
+      for (final entry in [..._localResume, ...entries])
+        if (ids.add(widget.api.knownMultipart(entry.id)?.root.id ?? entry.id))
+          _localResume.any((local) => local.id == entry.id)
+              ? entry
+              : widget.api.knownMultipart(entry.id)?.root ?? entry,
+    ];
   }
 
   Future<void> _loadLatestSections(List<EmbyItem> views, int generation) async {
@@ -232,22 +350,30 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _play(EmbyItem item) async {
-    if (await openCachedPlayback(
-          context,
-          api: widget.api,
-          downloads: widget.downloads,
-          item: item,
-        ) ||
-        !mounted) {
-      return;
+    if (_openingPlayback) return;
+    _openingPlayback = true;
+    try {
+      await openMediaPlayback(
+        context,
+        api: widget.api,
+        downloads: widget.downloads,
+        item: item,
+      );
+    } finally {
+      _openingPlayback = false;
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(api: widget.api, item: item),
-      ),
-    );
     if (mounted) await _refresh();
   }
+
+  bool _openingPlayback = false;
+
+  Future<void> _quickActions(EmbyItem item) => showMediaQuickActions(
+    context,
+    api: widget.api,
+    item: item,
+    downloads: widget.downloads,
+    refresh: _refresh,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -256,7 +382,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const MediaSkeleton(shelf: true);
         }
         if (snapshot.hasError) {
           return ErrorState(error: snapshot.error!, onRetry: () => _refresh());
@@ -265,7 +391,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final latestSections = _orderedLatestSections(data);
         if (data.views.isEmpty &&
             data.resume.isEmpty &&
-            latestSections.isEmpty) {
+            latestSections.isEmpty &&
+            _localResume.isEmpty &&
+            _nextUp.isEmpty) {
           return RefreshIndicator(
             onRefresh: _refresh,
             child: const CustomScrollView(
@@ -283,25 +411,66 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         }
 
+        final resume = _resumeShelf(data.resume);
+        final spotlightIds = <String>{};
+        final featured = latestSections
+            .expand((section) => section.items)
+            .where(
+              (item) =>
+                  item.backdropImageTags.isNotEmpty &&
+                  spotlightIds.add(item.id),
+            )
+            .take(6)
+            .toList();
         return RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(top: 6, bottom: 30),
             children: [
+              if (featured.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      const Expanded(child: _SectionHeader(title: '精选')),
+                      IconButton(
+                        tooltip: _showSpotlight ? '隐藏精选' : '显示精选',
+                        onPressed: _toggleSpotlight,
+                        icon: Icon(
+                          _showSpotlight
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (_showSpotlight && featured.isNotEmpty) _spotlight(featured),
               if (data.views.isNotEmpty)
                 _LibraryShelf(
                   items: data.views,
                   api: widget.api,
                   onTap: _openLibrary,
                 ),
-              if (data.resume.isNotEmpty)
+              if (resume.isNotEmpty)
                 _LandscapeShelf(
                   title: '继续观看',
-                  items: data.resume,
+                  items: resume,
                   api: widget.api,
                   onTap: _openDetail,
                   onPlay: _play,
+                  onActions: _quickActions,
+                  localResumeIds: _localResume.map((entry) => entry.id).toSet(),
+                ),
+              if (_nextUp.isNotEmpty)
+                _LandscapeShelf(
+                  title: '接下来观看',
+                  items: _nextUp,
+                  api: widget.api,
+                  onTap: _openDetail,
+                  onPlay: _play,
+                  onActions: _quickActions,
                 ),
               for (final section in latestSections)
                 if (_prefersLandscape(section))
@@ -310,6 +479,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     items: section.items,
                     api: widget.api,
                     onTap: (item) => _openLatest(section, item),
+                    onActions: _quickActions,
                     onTitleTap: () => _openLibrary(section.library),
                   )
                 else
@@ -318,6 +488,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     items: section.items,
                     api: widget.api,
                     onTap: (item) => _openLatest(section, item),
+                    onActions: _quickActions,
                     onTitleTap: () => _openLibrary(section.library),
                   ),
             ],
@@ -480,6 +651,8 @@ class _LandscapeShelf extends StatelessWidget {
     required this.onTap,
     this.onPlay,
     this.onTitleTap,
+    this.onActions,
+    this.localResumeIds = const {},
   });
 
   final String title;
@@ -488,6 +661,8 @@ class _LandscapeShelf extends StatelessWidget {
   final ValueChanged<EmbyItem> onTap;
   final ValueChanged<EmbyItem>? onPlay;
   final VoidCallback? onTitleTap;
+  final ValueChanged<EmbyItem>? onActions;
+  final Set<String> localResumeIds;
 
   @override
   Widget build(BuildContext context) {
@@ -510,6 +685,13 @@ class _LandscapeShelf extends StatelessWidget {
                 imageRequest: _landscapeImageRequest(api, item),
                 onTap: () => onTap(item),
                 onPlay: onPlay == null ? null : () => onPlay!(item),
+                confirmedPartCount: api.confirmedPartCount(item.id),
+                subtitleOverride: localResumeIds.contains(item.id)
+                    ? '本机续播'
+                    : null,
+                onLongPress: onActions == null || !item.isPlayable
+                    ? null
+                    : () => onActions!(item),
               ),
           ],
         );
@@ -534,6 +716,7 @@ class _PosterShelf extends StatelessWidget {
     required this.api,
     required this.onTap,
     required this.onTitleTap,
+    this.onActions,
   });
 
   final String title;
@@ -541,6 +724,7 @@ class _PosterShelf extends StatelessWidget {
   final EmbyApi api;
   final ValueChanged<EmbyItem> onTap;
   final VoidCallback onTitleTap;
+  final ValueChanged<EmbyItem>? onActions;
 
   @override
   Widget build(BuildContext context) {
@@ -562,6 +746,10 @@ class _PosterShelf extends StatelessWidget {
                 width: width,
                 imageRequest: api.imageRequest(item, maxWidth: 500),
                 onTap: () => onTap(item),
+                confirmedPartCount: api.confirmedPartCount(item.id),
+                onLongPress: onActions == null || !item.isPlayable
+                    ? null
+                    : () => onActions!(item),
               ),
           ],
         );

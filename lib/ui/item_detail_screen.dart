@@ -14,14 +14,17 @@ import '../library/library_navigation_context.dart';
 import '../models/emby_models.dart';
 import '../platform/platform_capabilities.dart';
 import '../playback/playback_queue.dart';
+import '../playback/multipart_media.dart';
 import '../playback/track_mapper.dart';
 import '../realtime/realtime_refresh_binding.dart';
 import 'home_shell_navigation.dart';
 import 'person_detail_screen.dart';
 import 'player_screen.dart';
-import 'offline_playback_entry.dart';
+import 'media_playback_launcher.dart';
+import 'media_quick_actions.dart';
 import 'widgets/offline_browse_banner.dart';
 import 'widgets/media_widgets.dart';
+import 'widgets/media_skeleton.dart';
 import 'widgets/person_widgets.dart';
 
 double detailHeroHeightForViewport(Size size) {
@@ -57,8 +60,16 @@ class ItemDetailScreen extends StatefulWidget {
 
 class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   EmbyItem? _item;
+  MultipartMedia? _multipartMedia;
+  bool _launchingPlayback = false;
   List<EmbyItem> _seasons = const [];
   List<EmbyItem> _episodes = const [];
+  List<EmbyItem> _sameSeason = const [];
+  List<EmbyItem> _similar = const [];
+  bool _overviewExpanded = false;
+  bool _reverseEpisodes = false;
+  final _audioSelections = <String, int>{};
+  final _sourceSelections = <String, String>{};
   final Set<String> _updatingUserData = {};
   final Set<String> _startingDownloads = {};
   final Set<String> _openingGenres = {};
@@ -128,7 +139,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
       _loadFailed = false;
     });
     try {
-      final item = await widget.api.getItem(widget.initialItem.id);
+      final detail = await widget.api.getItem(widget.initialItem.id);
+      final initialPartCount = widget.initialItem.partCount;
+      final item = detail.partCount == null && initialPartCount != null
+          ? detail.copyWith(partCount: initialPartCount)
+          : detail;
       if (!mounted || generation != _episodesGeneration) return;
       _item = item;
       var seasons = <EmbyItem>[];
@@ -152,6 +167,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
         _seasonId = seasonId;
         _episodesUnavailable = false;
       });
+      if (item.isPlayable &&
+          !widget.api.browseState.offline &&
+          (hasMultipartDiscoveryHint(item) ||
+              (item.partCount == null && item.path != null))) {
+        unawaited(_loadMultipart(item, generation));
+      }
+      if (item.isPlayable || item.isSeries) {
+        unawaited(_loadRelated(item, generation));
+      }
     } catch (error, stackTrace) {
       _logFailure('Item detail initial load failed', error, stackTrace);
       if (mounted && generation == _episodesGeneration) {
@@ -204,16 +228,47 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
     }
   }
 
-  Future<void> _play(EmbyItem item) async {
-    if (await openCachedPlayback(
-          context,
-          api: widget.api,
-          downloads: widget.downloads,
-          item: item,
-        ) ||
-        !mounted) {
-      return;
+  Future<void> _loadMultipart(EmbyItem item, int generation) async {
+    final media = await widget.api.findMultipartMedia(item, hasDetails: true);
+    if (mounted && generation == _episodesGeneration) {
+      setState(() => _multipartMedia = media);
     }
+  }
+
+  Future<void> _loadRelated(EmbyItem item, int generation) async {
+    Future<void> load(
+      Future<List<EmbyItem>> entries,
+      void Function(List<EmbyItem>) apply,
+    ) async {
+      try {
+        final items = await entries;
+        if (mounted && generation == _episodesGeneration) {
+          setState(
+            () => apply(items.where((value) => value.id != item.id).toList()),
+          );
+        }
+      } on EmbyApiException {
+        // These shelves can load independently of the detail page.
+      }
+    }
+
+    await Future.wait([
+      load(widget.api.getSimilarItems(item.id), (items) => _similar = items),
+      if (item.type == 'Episode' && item.seriesId != null)
+        load(
+          widget.api.getEpisodes(item.seriesId!, seasonId: item.parentId),
+          (items) => _sameSeason = items,
+        ),
+    ]);
+  }
+
+  Future<void> _play(
+    EmbyItem item, {
+    Duration? start,
+    MultipartSelection? selection,
+  }) async {
+    if (_launchingPlayback) return;
+    _launchingPlayback = true;
     _invalidateGenreNavigation();
     final series = _item;
     final queue = item.type == 'Episode' && series?.isSeries == true
@@ -224,18 +279,26 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
             seasons: _seasons,
             currentSeasonId: _seasonId,
           )
-        : PlaybackQueue.single(widget.api, item);
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(
-          api: widget.api,
-          item: item,
-          queue: queue,
-          initialSubtitleStreamIndex: _subtitleSelections[item.id],
-        ),
-      ),
-    );
-    await _refreshCurrentData();
+        : null;
+    try {
+      await openMediaPlayback(
+        context,
+        api: widget.api,
+        downloads: widget.downloads,
+        item: item,
+        queue: queue,
+        media: _multipartMedia?.root.id == item.id ? _multipartMedia : null,
+        hasDetails: _item?.id == item.id,
+        initialMultipart: selection,
+        start: start,
+        mediaSourceId: _sourceSelections[item.id],
+        audioIndex: _audioSelections[item.id],
+        subtitleIndex: _subtitleSelections[item.id],
+      );
+      if (mounted) await _refreshCurrentData();
+    } finally {
+      _launchingPlayback = false;
+    }
   }
 
   Future<void> _handleDownload(EmbyItem item, DownloadTaskRecord? task) async {
@@ -321,10 +384,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   Future<void> _togglePlayed(EmbyItem item) async {
     await _updateUserData(
       item,
-      action: () => widget.api.userData.setPlayed(
-        item.id,
-        played: !item.userData.isPlayed,
-      ),
+      action: () async {
+        await widget.api.userData.setPlayed(
+          item.id,
+          played: !item.userData.isPlayed,
+        );
+        await widget.api.multipartHistory.remove(
+          widget.api.knownMultipart(item.id)?.root.id ?? item.id,
+        );
+      },
       successMessage: item.userData.isPlayed ? '已标记为未观看' : '已标记为已观看',
       refreshEpisodes: item.isSeries,
     );
@@ -424,7 +492,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const Scaffold(body: MediaSkeleton(detail: true));
     }
     if (_loadFailed || _item == null) {
       return Scaffold(
@@ -596,6 +664,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
                             const SizedBox(height: 32),
                             _buildEpisodes(item),
                           ],
+                          ..._relatedSections(item),
                         ],
                       ),
                     ),
@@ -719,6 +788,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
                     const SizedBox(height: 28),
                     _buildEpisodes(item),
                   ],
+                  ..._relatedSections(item),
                 ],
               ),
             ),
@@ -900,14 +970,150 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
       const SizedBox(height: 10),
       Text(
         item.overview!,
+        maxLines: _overviewExpanded ? null : 4,
+        overflow: _overviewExpanded ? null : TextOverflow.ellipsis,
         style: const TextStyle(
           color: Color(0xFFC4CACC),
           fontSize: 15,
           height: 1.65,
         ),
       ),
+      if (item.overview!.length > 96 ||
+          '\n'.allMatches(item.overview!).length >= 4)
+        TextButton(
+          onPressed: () =>
+              setState(() => _overviewExpanded = !_overviewExpanded),
+          child: Text(_overviewExpanded ? '收起简介' : '展开简介'),
+        ),
     ],
   );
+
+  Iterable<Widget> _relatedSections(EmbyItem item) sync* {
+    if (_multipartMedia case final media?
+        when media.isMultipart && !media.incomplete) {
+      yield const SizedBox(height: 22);
+      yield Text('分段', style: Theme.of(context).textTheme.titleLarge);
+      for (final (index, file) in media.parts.indexed) {
+        final sources = media.sourcesFor(file);
+        final duration = sources.durationOf(
+          sources.filter(file.mediaSources).firstOrNull,
+        );
+        yield ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.movie_outlined),
+          title: Text(
+            '第 ${index + 1} 段 · ${multipartFileName(file) ?? file.name}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: const Text('观看状态未确认'),
+          trailing: Text(
+            duration == Duration.zero
+                ? '时长未知'
+                : '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
+          ),
+          onTap: () => _play(
+            item,
+            selection: MultipartSelection(
+              media: media,
+              mode: MultipartMode.all,
+              queue: media.parts,
+              index: index,
+            ),
+          ),
+        );
+      }
+    }
+    if (item.chapters.isNotEmpty &&
+        !hasMultipartDiscoveryHint(item) &&
+        _multipartMedia?.isMultipart != true) {
+      yield const SizedBox(height: 24);
+      yield Text('章节', style: Theme.of(context).textTheme.titleLarge);
+      yield SizedBox(
+        height: 56,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: item.chapters.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (_, index) {
+            final chapter = item.chapters[index];
+            return ActionChip(
+              label: Text(chapter.name),
+              avatar: const Icon(Icons.bookmark_outline),
+              onPressed: () => _play(item, start: chapter.position),
+            );
+          },
+        ),
+      );
+    }
+    if (_sameSeason.isNotEmpty) {
+      yield const SizedBox(height: 24);
+      yield _detailShelf('同季剧集', _sameSeason, landscape: true);
+    }
+    if (_similar.isNotEmpty) {
+      yield const SizedBox(height: 24);
+      yield _detailShelf('相似推荐', _similar);
+    }
+  }
+
+  Widget _detailShelf(
+    String title,
+    List<EmbyItem> entries, {
+    bool landscape = false,
+  }) {
+    final height = landscape
+        ? 112.5 + MediaLandscapeCard.minimumMetadataHeight(context)
+        : 180 + MediaPosterCard.minimumMetadataHeight(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: height,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemCount: entries.length,
+            itemBuilder: (context, index) {
+              final item = entries[index];
+              final image = widget.api.imageRequest(item);
+              void open() => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ItemDetailScreen(
+                    api: widget.api,
+                    initialItem: item,
+                    navigationActions: widget.navigationActions,
+                    downloads: widget.downloads,
+                  ),
+                ),
+              );
+              return landscape
+                  ? MediaLandscapeCard(
+                      item: item,
+                      width: 200,
+                      imageRequest: image,
+                      onTap: open,
+                      onPlay: () => _play(item),
+                      confirmedPartCount: widget.api.confirmedPartCount(
+                        item.id,
+                      ),
+                    )
+                  : MediaPosterCard(
+                      item: item,
+                      width: 120,
+                      imageRequest: image,
+                      onTap: open,
+                      confirmedPartCount: widget.api.confirmedPartCount(
+                        item.id,
+                      ),
+                    );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _buildCast(EmbyItem item) => CastRow(
     people: item.people,
@@ -939,6 +1145,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
                 ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
+            if (_episodes.length > 1)
+              IconButton(
+                tooltip: _reverseEpisodes ? '剧集正序' : '剧集倒序',
+                onPressed: () =>
+                    setState(() => _reverseEpisodes = !_reverseEpisodes),
+                icon: const Icon(Icons.swap_vert),
+              ),
             if (_seasons.isNotEmpty)
               Container(
                 constraints: const BoxConstraints(maxWidth: 180),
@@ -995,107 +1208,134 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
             child: EmptyState(icon: Icons.playlist_remove, title: '这一季没有剧集'),
           )
         else
-          ..._episodes.map((episode) {
-            final imageRequest = widget.api.imageRequest(
-              episode,
-              maxWidth: 420,
-            );
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Material(
-                color: const Color(0xFF151A1C),
-                borderRadius: BorderRadius.circular(6),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => _play(episode),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 132,
-                        child: AspectRatio(
-                          aspectRatio: 16 / 9,
-                          child: Stack(
-                            fit: StackFit.expand,
+          SizedBox(
+            height: (_episodes.length * 90.0).clamp(90.0, 450.0),
+            child: CustomScrollView(
+              primary: false,
+              slivers: [
+                SliverList.builder(
+                  itemCount: _episodes.length,
+                  itemBuilder: (context, index) {
+                    final episode =
+                        _episodes[_reverseEpisodes
+                            ? _episodes.length - index - 1
+                            : index];
+                    final imageRequest = widget.api.imageRequest(
+                      episode,
+                      maxWidth: 420,
+                    );
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Material(
+                        color: const Color(0xFF151A1C),
+                        borderRadius: BorderRadius.circular(6),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => _play(episode),
+                          child: Row(
                             children: [
-                              EmbyImage(request: imageRequest),
-                              const Center(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Color(0x99000000),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Padding(
-                                    padding: EdgeInsets.all(5),
-                                    child: Icon(
-                                      Icons.play_arrow_rounded,
-                                      size: 22,
-                                    ),
+                              SizedBox(
+                                width: 132,
+                                child: AspectRatio(
+                                  aspectRatio: 16 / 9,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      EmbyImage(request: imageRequest),
+                                      const Center(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: Color(0x99000000),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Padding(
+                                            padding: EdgeInsets.all(5),
+                                            child: Icon(
+                                              Icons.play_arrow_rounded,
+                                              size: 22,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      if (episode.progress > 0 &&
+                                          episode.progress < 1)
+                                        Positioned(
+                                          left: 0,
+                                          right: 0,
+                                          bottom: 0,
+                                          child: LinearProgressIndicator(
+                                            value: episode.progress,
+                                            minHeight: 3,
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              if (episode.progress > 0 && episode.progress < 1)
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  child: LinearProgressIndicator(
-                                    value: episode.progress,
-                                    minHeight: 3,
+                              const SizedBox(width: 13),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        episode.name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        [
+                                          episode.indexNumber == null
+                                              ? null
+                                              : '第 ${episode.indexNumber} 集',
+                                          episode.runtimeLabel,
+                                        ].whereType<String>().join(' · '),
+                                        style: const TextStyle(
+                                          color: Color(0xFF9DA6A9),
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: _buildEpisodeStatusMenu(episode),
+                              ),
                             ],
                           ),
                         ),
                       ),
-                      const SizedBox(width: 13),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                episode.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                [
-                                  episode.indexNumber == null
-                                      ? null
-                                      : '第 ${episode.indexNumber} 集',
-                                  episode.runtimeLabel,
-                                ].whereType<String>().join(' · '),
-                                style: const TextStyle(
-                                  color: Color(0xFF9DA6A9),
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: _buildEpisodeStatusMenu(episode),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              ),
-            );
-          }),
+              ],
+            ),
+          ),
       ],
     );
   }
 
   Widget _buildPrimaryActions(EmbyItem item) {
     final updating = _updatingUserData.contains(item.id);
-    final subtitleTracks = subtitleTracksForItem(item);
+    final multipart = _multipartMedia;
+    final hasParts =
+        multipart?.isMultipart == true || hasMultipartDiscoveryHint(item);
+    final source = item.mediaSources
+        .where((value) => value.id == _sourceSelections[item.id])
+        .firstOrNull;
+    final subtitleTracks = source == null
+        ? subtitleTracksForItem(item)
+        : const TrackMapper().fromStreams(source.mediaStreams, 'Subtitle');
     final selectedSubtitle =
         _subtitleSelections[item.id] ??
         defaultSubtitleStreamIndexForItem(item) ??
@@ -1110,7 +1350,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
             onPressed: () => _play(item),
             icon: const Icon(Icons.play_arrow_rounded),
             label: Text(
-              item.resumePosition > const Duration(seconds: 30) ? '继续播放' : '播放',
+              hasParts
+                  ? '播放选项'
+                  : item.resumePosition > const Duration(seconds: 30)
+                  ? '继续播放'
+                  : '播放',
             ),
           )
         else if (item.isSeries && _episodes.isNotEmpty)
@@ -1124,7 +1368,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
             icon: const Icon(Icons.play_arrow_rounded),
             label: const Text('播放剧集'),
           ),
-        if (item.isPlayable)
+        if (item.isPlayable &&
+            !hasParts &&
+            item.resumePosition > const Duration(seconds: 30))
+          OutlinedButton.icon(
+            onPressed: () => _play(item, start: Duration.zero),
+            icon: const Icon(Icons.replay),
+            label: const Text('从头播放'),
+          ),
+        if (item.isPlayable && !hasParts)
           IconButton.filledTonal(
             key: const ValueKey('item-detail-subtitle-selector'),
             tooltip: _subtitleSelectionLabel(subtitleTracks, selectedSubtitle),
@@ -1136,6 +1388,23 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
                   ? Icons.subtitles_off_outlined
                   : Icons.subtitles_outlined,
             ),
+          ),
+        if (item.isPlayable && !hasParts && item.mediaSources.isNotEmpty)
+          IconButton.filledTonal(
+            tooltip: '版本和音轨',
+            onPressed: () => _showInitialStreams(item),
+            icon: const Icon(Icons.tune),
+          ),
+        if (item.type == 'Episode' && item.seriesId != null)
+          TextButton.icon(
+            icon: const Icon(Icons.tv),
+            onPressed: () => openParentSeries(
+              context,
+              api: widget.api,
+              item: item,
+              downloads: widget.downloads,
+            ),
+            label: Text(item.seriesName ?? '所属剧集'),
           ),
         IconButton.filledTonal(
           tooltip: item.userData.isFavorite ? '取消收藏' : '收藏',
@@ -1153,7 +1422,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
                 : Icons.check_circle_outline,
           ),
         ),
-        _buildDownloadAction(item, filled: true),
+        if (hasParts && widget.downloads?.taskForItem(item.id) == null)
+          const Tooltip(
+            message: '暂不支持分段媒体整组下载',
+            child: Icon(Icons.download_for_offline_outlined),
+          )
+        else
+          _buildDownloadAction(item, filled: true),
         if (updating)
           const SizedBox.square(
             dimension: 22,
@@ -1161,6 +1436,88 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
           ),
       ],
     );
+  }
+
+  Future<void> _showInitialStreams(EmbyItem item) async {
+    var source =
+        item.mediaSources
+            .where((value) => value.id == _sourceSelections[item.id])
+            .firstOrNull ??
+        item.mediaSources.first;
+    var audio = _audioSelections[item.id];
+    final chosen = await showModalBottomSheet<(String, int?)>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: StatefulBuilder(
+          builder: (context, modalState) {
+            final tracks = const TrackMapper().fromStreams(
+              source.mediaStreams,
+              'Audio',
+            );
+            return ListView(
+              shrinkWrap: true,
+              children: [
+                if (item.mediaSources.length > 1)
+                  ListTile(
+                    title: const Text('媒体版本'),
+                    trailing: DropdownButton<String>(
+                      value: source.id,
+                      items: [
+                        for (final (index, version)
+                            in item.mediaSources.indexed)
+                          DropdownMenuItem(
+                            value: version.id,
+                            child: Text('版本 ${index + 1}'),
+                          ),
+                      ],
+                      onChanged: (id) => modalState(() {
+                        source = item.mediaSources.firstWhere(
+                          (version) => version.id == id,
+                        );
+                        audio = null;
+                      }),
+                    ),
+                  ),
+                ListTile(
+                  title: const Text('音轨'),
+                  trailing: DropdownButton<int>(
+                    value: audio,
+                    hint: const Text('默认'),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('默认')),
+                      for (final track in tracks)
+                        DropdownMenuItem(
+                          value: track.index,
+                          child: Text(
+                            track.displayTitle ??
+                                track.language ??
+                                '轨道 ${track.index}',
+                          ),
+                        ),
+                    ],
+                    onChanged: (index) => modalState(() => audio = index),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context, (source.id, audio)),
+                  child: const Text('使用所选版本与音轨'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() {
+      if (_sourceSelections[item.id] != chosen.$1) {
+        _subtitleSelections.remove(item.id);
+      }
+      _sourceSelections[item.id] = chosen.$1;
+      _audioSelections.remove(item.id);
+      if (chosen.$2 case final index?) _audioSelections[item.id] = index;
+    });
   }
 
   Future<void> _showSubtitleSelector(

@@ -1,11 +1,15 @@
 import Flutter
+import AVFoundation
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
   private let safeDiagnosticChannelName = "emby_my_client/safe_diagnostic_export"
   private let fullDiagnosticChannelName = "emby_my_client/full_diagnostic_export"
+  private var previousAudioSession: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+  private var subtitlePickerResult: FlutterResult?
   private let safeDiagnosticExportGate = SafeDiagnosticExportResultGate()
   private let fullDiagnosticExportGate = SafeDiagnosticExportResultGate()
   private let safeDiagnosticTemporaryStore = SafeDiagnosticExportTemporaryStore()
@@ -52,8 +56,97 @@ import UIKit
         }
         self.handleFullDiagnosticCall(call, result: result)
       }
+      let presentation = FlutterMethodChannel(
+        name: "emby_my_client/player_presentation",
+        binaryMessenger: controller.binaryMessenger
+      )
+      presentation.setMethodCallHandler { [weak self, weak controller] call, result in
+        guard let self, let controller else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        switch call.method {
+        case "backgroundAudio":
+          self.setBackgroundAudio(call.arguments as? Bool == true, result: result)
+        case "pickSubtitle":
+          self.pickSubtitle(from: controller, result: result)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
     }
     return didFinishLaunching
+  }
+
+  private func setBackgroundAudio(_ enabled: Bool, result: FlutterResult) {
+    let audio = AVAudioSession.sharedInstance()
+    do {
+      if enabled && previousAudioSession == nil {
+        let previous = (audio.category, audio.mode, audio.categoryOptions)
+        try audio.setCategory(.playback, mode: .moviePlayback)
+        do {
+          try audio.setActive(true)
+          previousAudioSession = previous
+        } catch {
+          try? audio.setCategory(previous.0, mode: previous.1, options: previous.2)
+          throw error
+        }
+      } else if !enabled, let previous = previousAudioSession {
+        try audio.setCategory(previous.0, mode: previous.1, options: previous.2)
+        previousAudioSession = nil
+      }
+      result(nil)
+    } catch {
+      result(FlutterError(code: "PLAYBACK_AUDIO", message: "Audio session is unavailable.", details: nil))
+    }
+  }
+
+  private func pickSubtitle(from controller: UIViewController, result: @escaping FlutterResult) {
+    guard subtitlePickerResult == nil, controller.presentedViewController == nil else {
+      result(FlutterError(code: "SUBTITLE_BUSY", message: "A document picker is already open.", details: nil))
+      return
+    }
+    let picker: UIDocumentPickerViewController
+    if #available(iOS 14.0, *) {
+      let types = [UTType(filenameExtension: "srt"), UTType(filenameExtension: "ass")].compactMap { $0 }
+      picker = UIDocumentPickerViewController(forOpeningContentTypes: types + [.plainText], asCopy: true)
+    } else {
+      picker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .import)
+    }
+    subtitlePickerResult = result
+    picker.delegate = self
+    controller.present(picker, animated: true)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    let result = subtitlePickerResult
+    subtitlePickerResult = nil
+    result?(nil)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    let result = subtitlePickerResult
+    subtitlePickerResult = nil
+    guard let url = urls.first, ["srt", "ass"].contains(url.pathExtension.lowercased()) else {
+      result?(FlutterError(code: "SUBTITLE_FORMAT", message: "Choose an SRT or ASS file.", details: nil))
+      return
+    }
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
+    do {
+      let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      guard size > 0 && size <= 10 * 1024 * 1024 else {
+        result?(FlutterError(code: "SUBTITLE_SIZE", message: "The subtitle file size is unsupported.", details: nil))
+        return
+      }
+      let target = FileManager.default.temporaryDirectory
+        .appendingPathComponent("emby-subtitle-\(UUID().uuidString)")
+        .appendingPathExtension(url.pathExtension.lowercased())
+      try FileManager.default.copyItem(at: url, to: target)
+      result?(target.path)
+    } catch {
+      result?(FlutterError(code: "SUBTITLE_READ", message: "The subtitle could not be opened.", details: nil))
+    }
   }
 
   private func handleSafeDiagnosticCall(

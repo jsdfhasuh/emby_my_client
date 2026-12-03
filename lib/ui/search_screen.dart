@@ -15,6 +15,10 @@ import '../models/emby_models.dart';
 import '../photos/photo_sequence_source.dart';
 import '../realtime/realtime_refresh_binding.dart';
 import '../search/search_history_store.dart';
+import '../data/browse_refresh_binding.dart';
+import 'person_detail_screen.dart';
+import 'media_quick_actions.dart';
+import 'widgets/media_skeleton.dart';
 import '../settings/library_category_settings.dart';
 import 'item_detail_screen.dart';
 import 'home_shell_navigation.dart';
@@ -51,6 +55,13 @@ class _SearchScreenState extends State<SearchScreen> {
   final _scrollController = ScrollController();
   Timer? _debounce;
   final List<EmbyItem> _results = [];
+  final List<EmbyItem> _people = [];
+  int _peopleCursor = 0;
+  int? _peopleTotal;
+  bool _peopleHasMore = false;
+  bool _peopleLoading = false;
+  bool _peopleDirty = false;
+  Object? _peopleError;
   List<String> _recentSearches = const [];
   SearchItemType _itemType = SearchItemType.all;
   bool _waitingForDebounce = false;
@@ -65,6 +76,7 @@ class _SearchScreenState extends State<SearchScreen> {
   int _nextStartIndex = 0;
   String _activeQuery = '';
   late final RealtimeRefreshBinding _realtimeRefresh;
+  late final BrowseRefreshBinding _browseRefresh;
   late final SearchHistoryStore _historyStore;
   late final ServerScope _scope;
 
@@ -75,6 +87,14 @@ class _SearchScreenState extends State<SearchScreen> {
         widget.historyStore ?? SharedPreferencesSearchHistoryStore();
     _scope = ServerScope.fromSession(widget.api.session);
     _scrollController.addListener(_onScroll);
+    _browseRefresh = BrowseRefreshBinding(
+      state: widget.api.browseState,
+      refresh: () async {
+        if (_activeQuery.isNotEmpty) {
+          await _startSearch(_activeQuery, probe: true);
+        }
+      },
+    );
     _realtimeRefresh = RealtimeRefreshBinding(
       client: widget.api.realtime,
       refresh: _refreshRealtime,
@@ -87,6 +107,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _browseRefresh.dispose();
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
@@ -111,9 +132,9 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _onScroll() {
-    if (_error == null && _scrollController.position.extentAfter < 700) {
-      unawaited(_loadMore());
-    }
+    if (_scrollController.position.extentAfter >= 700) return;
+    if (_error == null) unawaited(_loadMore());
+    if (_peopleError == null) unawaited(_loadPeople(_activeQuery, _generation));
   }
 
   Future<void> _refreshRealtime() async {
@@ -140,6 +161,8 @@ class _SearchScreenState extends State<SearchScreen> {
     setState(() {
       _activeQuery = query;
       _results.clear();
+      _resetPeople();
+      _peopleHasMore = _itemType == SearchItemType.all;
       _hasSearched = true;
       _hasMore = true;
       _totalCount = null;
@@ -158,6 +181,7 @@ class _SearchScreenState extends State<SearchScreen> {
     setState(() {
       _activeQuery = '';
       _results.clear();
+      _resetPeople();
       _hasSearched = false;
       _hasMore = false;
       _totalCount = null;
@@ -170,7 +194,21 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
-  Future<void> _startSearch(String query, {bool remember = false}) async {
+  void _resetPeople() {
+    _people.clear();
+    _peopleCursor = 0;
+    _peopleTotal = null;
+    _peopleLoading = false;
+    _peopleHasMore = false;
+    _peopleError = null;
+    _peopleDirty = false;
+  }
+
+  Future<void> _startSearch(
+    String query, {
+    bool remember = false,
+    bool probe = false,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       _resetToIdle();
@@ -179,12 +217,19 @@ class _SearchScreenState extends State<SearchScreen> {
     _debounce?.cancel();
     final generation = _prepareSearch(trimmed);
     if (remember) unawaited(_rememberSearch(trimmed));
-    await _performSearch(trimmed, generation);
+    await _performSearch(trimmed, generation, probe: probe);
   }
 
-  Future<void> _performSearch(String query, int generation) async {
+  Future<void> _performSearch(
+    String query,
+    int generation, {
+    bool probe = false,
+  }) async {
     if (!mounted || generation != _generation || _loading) return;
     final startIndex = _nextStartIndex;
+    if (startIndex == 0 && _peopleCursor == 0) {
+      unawaited(_loadPeople(query, generation, probe: probe));
+    }
     setState(() {
       _waitingForDebounce = false;
       _loading = true;
@@ -196,6 +241,7 @@ class _SearchScreenState extends State<SearchScreen> {
         startIndex: startIndex,
         limit: _pageSize,
         itemType: _itemType,
+        cachedOnly: probe ? false : null,
       );
       if (!mounted || generation != _generation) return;
       final cursor = advanceLibraryRawPageCursor(
@@ -231,6 +277,62 @@ class _SearchScreenState extends State<SearchScreen> {
     } finally {
       if (mounted && generation == _generation) {
         setState(() => _loading = false);
+      }
+    }
+  }
+
+  Future<void> _loadPeople(
+    String query,
+    int generation, {
+    bool probe = false,
+  }) async {
+    if (!mounted ||
+        generation != _generation ||
+        !_peopleHasMore ||
+        _peopleLoading ||
+        _itemType != SearchItemType.all ||
+        query.isEmpty) {
+      return;
+    }
+    setState(() {
+      _peopleLoading = true;
+      _peopleError = null;
+    });
+    try {
+      final page = await widget.api.search(
+        query,
+        startIndex: _peopleCursor,
+        limit: _pageSize,
+        itemType: SearchItemType.person,
+        cachedOnly: probe ? false : null,
+      );
+      if (!mounted || generation != _generation) return;
+      final cursor = advanceLibraryRawPageCursor(
+        currentStartIndex: _peopleCursor,
+        currentTotalCount: _peopleTotal,
+        reportedTotalCount: page.totalRecordCount,
+        rawItemCount: page.rawItemCount,
+        pageSize: _pageSize,
+        dirty: _peopleDirty,
+      );
+      setState(() {
+        final ids = _people.map((item) => item.id).toSet();
+        _people.addAll(page.items.where((item) => ids.add(item.id)));
+        _peopleCursor = cursor.nextStartIndex;
+        _peopleTotal = cursor.totalCount;
+        _peopleDirty = cursor.dirty;
+        _peopleHasMore = cursor.hasMore || cursor.paginationStalled;
+        _peopleError = cursor.paginationStalled
+            ? const LibraryPaginationStalled()
+            : null;
+      });
+    } catch (error) {
+      if (mounted && generation == _generation) {
+        setState(() => _peopleError = error);
+      }
+    } finally {
+      if (mounted && generation == _generation) {
+        setState(() => _peopleLoading = false);
       }
     }
   }
@@ -299,6 +401,27 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _open(EmbyItem item) async {
+    if (item.type == 'Person' ||
+        _itemType == SearchItemType.person ||
+        _people.any((person) => identical(item, person))) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PersonDetailScreen(
+            api: widget.api,
+            personId: item.id,
+            initialPerson: EmbyPerson(
+              id: item.id,
+              name: item.name,
+              type: 'Person',
+              primaryImageTag: item.imageTags['Primary'],
+            ),
+            downloads: widget.downloads,
+            navigationActions: widget.navigationActions,
+          ),
+        ),
+      );
+      return;
+    }
     const profile = LibraryContentProfile.unknown;
     switch (resolveLibraryEntryAction(
       profile,
@@ -461,16 +584,17 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildResult() {
     if (!_hasSearched) return _buildSearchLanding();
-    if ((_waitingForDebounce || _loading) && _results.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+    final empty = _results.isEmpty && _people.isEmpty;
+    if ((_waitingForDebounce || _loading || _peopleLoading) && empty) {
+      return const MediaSkeleton();
     }
-    if (_error != null && _results.isEmpty) {
+    if (_error != null && empty) {
       return ErrorState(
         error: _error!,
         onRetry: () => _performSearch(_activeQuery, _generation),
       );
     }
-    if (_results.isEmpty) {
+    if (empty && _peopleError == null) {
       return EmptyState(
         icon: Icons.search_off,
         title: '没有找到匹配的${_itemType.label}',
@@ -483,28 +607,92 @@ class _SearchScreenState extends State<SearchScreen> {
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 180,
-                childAspectRatio: 0.52,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 18,
+          if (widget.api.browseState.offline &&
+              (_error != null || _peopleError != null))
+            const SliverToBoxAdapter(
+              child: ListTile(
+                leading: Icon(Icons.offline_pin_outlined),
+                title: Text('当前显示部分缓存结果'),
+                subtitle: Text('联网后可继续加载。'),
               ),
-              delegate: SliverChildBuilderDelegate((context, index) {
-                final item = _results[index];
-                return MediaPosterCard(
-                  item: item,
-                  width: double.infinity,
-                  imageRequest: widget.api.imageRequest(item),
-                  onTap: () => _open(item),
-                );
-              }, childCount: _results.length),
             ),
-          ),
+          if (_results.any(_landscape))
+            _resultGrid(_results.where(_landscape).toList(), landscape: true),
+          if (_results.any((item) => !_landscape(item)))
+            _resultGrid(_results.where((item) => !_landscape(item)).toList()),
           SliverToBoxAdapter(child: _buildResultFooter()),
+          if (_people.isNotEmpty) ...[
+            const SliverToBoxAdapter(child: ListTile(title: Text('人物'))),
+            _resultGrid(_people),
+          ],
+          if (_peopleHasMore && !_peopleLoading)
+            SliverToBoxAdapter(
+              child: Center(
+                child: TextButton(
+                  onPressed: () => _loadPeople(
+                    _activeQuery,
+                    _generation,
+                    probe: !_apiOffline,
+                  ),
+                  child: Text(_peopleError == null ? '加载更多人物' : '重试人物搜索'),
+                ),
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  bool get _apiOffline => widget.api.browseState.offline;
+
+  bool _landscape(EmbyItem item) =>
+      item.type == 'Episode' || item.type == 'Video';
+
+  Widget _resultGrid(List<EmbyItem> items, {bool landscape = false}) {
+    final api = widget.api;
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+      sliver: SliverGrid(
+        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: landscape ? 270 : 180,
+          childAspectRatio: landscape ? 1.18 : .52,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 18,
+        ),
+        delegate: SliverChildBuilderDelegate((context, index) {
+          final item = items[index];
+          final picture =
+              api.imageRequest(item) ??
+              api.imageRequest(item, type: 'Backdrop');
+          final count = api.confirmedPartCount(item.id);
+          final onLongPress = item.isPlayable
+              ? () => showMediaQuickActions(
+                  context,
+                  api: api,
+                  item: item,
+                  downloads: widget.downloads,
+                  refresh: () => _refreshItemUserData(item.id),
+                )
+              : null;
+          if (landscape) {
+            return MediaLandscapeCard(
+              item: item,
+              imageRequest: picture,
+              width: double.infinity,
+              onTap: () => _open(item),
+              onLongPress: onLongPress,
+              confirmedPartCount: count,
+            );
+          }
+          return MediaPosterCard(
+            item: item,
+            imageRequest: picture,
+            width: double.infinity,
+            onTap: () => _open(item),
+            onLongPress: onLongPress,
+            confirmedPartCount: count,
+          );
+        }, childCount: items.length),
       ),
     );
   }
@@ -543,10 +731,15 @@ class _SearchScreenState extends State<SearchScreen> {
           runSpacing: 8,
           children: [
             for (final query in _recentSearches)
-              ActionChip(
+              InputChip(
                 avatar: const Icon(Icons.history, size: 17),
                 label: Text(query),
                 onPressed: () => _selectRecent(query),
+                deleteButtonTooltipMessage: '删除这条搜索',
+                onDeleted: () async {
+                  await _historyStore.remove(_scope, query);
+                  await _loadHistory();
+                },
               ),
           ],
         ),
@@ -601,6 +794,7 @@ extension on SearchItemType {
     SearchItemType.video => '视频',
     SearchItemType.photo => '图片',
     SearchItemType.folder => '文件夹',
+    SearchItemType.person => '人物',
   };
 
   IconData get icon => switch (this) {
@@ -611,5 +805,6 @@ extension on SearchItemType {
     SearchItemType.video => Icons.video_library_outlined,
     SearchItemType.photo => Icons.photo_outlined,
     SearchItemType.folder => Icons.folder_outlined,
+    SearchItemType.person => Icons.person_outline,
   };
 }

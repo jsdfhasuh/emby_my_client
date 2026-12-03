@@ -115,13 +115,19 @@ void main() {
   });
 }
 
-int _selectedShellTab(WidgetTester tester) =>
-    tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
+int _selectedShellTab(WidgetTester tester) {
+  final rail = find.byType(NavigationRail);
+  return rail.evaluate().isNotEmpty
+      ? tester.widget<NavigationRail>(rail).selectedIndex!
+      : tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
+}
 
 Future<void> _openLibrary(WidgetTester tester) async {
   await tester.tap(
     find.descendant(
-      of: find.byType(NavigationBar),
+      of: find.byWidgetPredicate(
+        (widget) => widget is NavigationBar || widget is NavigationRail,
+      ),
       matching: find.byIcon(Icons.video_library_outlined),
     ),
   );

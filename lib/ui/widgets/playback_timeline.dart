@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../models/emby_models.dart';
 import '../../playback/cache/playback_cache_engine.dart';
 import '../../playback/cache/playback_cache_policy.dart';
 import '../../playback/cache/playback_cache_telemetry.dart';
@@ -18,6 +19,7 @@ class PlaybackTimeline extends StatelessWidget {
     required this.onChangeStart,
     required this.onChanged,
     required this.onChangeEnd,
+    this.chapters = const [],
   });
 
   final Duration duration;
@@ -29,6 +31,7 @@ class PlaybackTimeline extends StatelessWidget {
   final ValueChanged<double>? onChangeStart;
   final ValueChanged<double>? onChanged;
   final ValueChanged<double>? onChangeEnd;
+  final List<EmbyChapter> chapters;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +44,7 @@ class PlaybackTimeline extends StatelessWidget {
         trackShape: PlaybackTimelineTrackShape(
           duration: duration,
           seekableRanges: ranges,
+          chapters: chapters,
         ),
       ),
       child: Slider(
@@ -144,11 +148,13 @@ class PlaybackTimelineTrackShape extends RoundedRectSliderTrackShape {
     required this.duration,
     required this.seekableRanges,
     this.cacheColor = playbackTimelineCacheColor,
+    this.chapters = const [],
   });
 
   final Duration duration;
   final List<PlaybackCacheRange> seekableRanges;
   final Color cacheColor;
+  final List<EmbyChapter> chapters;
 
   List<PlaybackCacheRange> get normalizedSeekableRanges =>
       normalizePlaybackTimelineCacheRanges(
@@ -197,7 +203,10 @@ class PlaybackTimelineTrackShape extends RoundedRectSliderTrackShape {
       ranges: seekableRanges,
       textDirection: textDirection,
     );
-    if (cacheRects.isEmpty) return;
+    if (cacheRects.isEmpty) {
+      _paintChapters(context.canvas, trackRect, textDirection);
+      return;
+    }
 
     final cachePaint = Paint()
       ..color = ColorTween(
@@ -233,5 +242,48 @@ class PlaybackTimelineTrackShape extends RoundedRectSliderTrackShape {
       isEnabled: isEnabled,
       additionalActiveTrackHeight: additionalActiveTrackHeight,
     );
+    _paintChapters(context.canvas, trackRect, textDirection);
+  }
+
+  void _paintChapters(Canvas canvas, Rect rect, TextDirection direction) {
+    if (duration <= Duration.zero || chapters.isEmpty) return;
+    double x(Duration position) {
+      final fraction = (position.inMicroseconds / duration.inMicroseconds)
+          .clamp(0.0, 1.0);
+      return direction == TextDirection.ltr
+          ? rect.left + rect.width * fraction
+          : rect.right - rect.width * fraction;
+    }
+
+    final markers = {
+      for (final chapter in chapters)
+        if (chapter.markerType != null)
+          chapter.markerType!.toLowerCase(): chapter.position,
+    };
+    for (final (start, end) in [
+      ('introstart', 'introend'),
+      ('creditsstart', 'creditsend'),
+    ]) {
+      final from = markers[start];
+      final to = markers[end];
+      if (from == null || to == null || from >= to) continue;
+      canvas.drawRect(
+        Rect.fromPoints(Offset(x(from), rect.top), Offset(x(to), rect.bottom)),
+        Paint()..color = const Color(0x557FE3AD),
+      );
+    }
+    final paint = Paint()
+      ..color = const Color(0xBFFFFFFF)
+      ..strokeWidth = 1;
+    for (final chapter in chapters.where(
+      (value) => value.position > Duration.zero && value.position < duration,
+    )) {
+      final point = x(chapter.position);
+      canvas.drawLine(
+        Offset(point, rect.top),
+        Offset(point, rect.bottom),
+        paint,
+      );
+    }
   }
 }

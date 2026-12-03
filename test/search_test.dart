@@ -93,6 +93,10 @@ void main() {
   ) async {
     final requests = <RequestOptions>[];
     final api = _api((options, handler) {
+      if (options.path == '/Persons') {
+        handler.resolve(_noPeople(options));
+        return;
+      }
       requests.add(options);
       handler.resolve(_searchResponse(options));
     });
@@ -112,7 +116,7 @@ void main() {
     expect(find.text('最近搜索'), findsOneWidget);
     expect(find.text('示例'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ActionChip, '示例'));
+    await tester.tap(find.widgetWithText(InputChip, '示例'));
     await tester.pumpAndSettle();
 
     expect(requests.last.queryParameters['SearchTerm'], '示例');
@@ -145,6 +149,10 @@ void main() {
 
     final requests = <RequestOptions>[];
     final api = _api((options, handler) {
+      if (options.path == '/Persons') {
+        handler.resolve(_noPeople(options));
+        return;
+      }
       requests.add(options);
       final startIndex = options.queryParameters['StartIndex'] as int;
       final items = startIndex == 0
@@ -197,6 +205,10 @@ void main() {
       final starts = <int>[];
       var cursorSixtyAttempts = 0;
       final api = _api((options, handler) {
+        if (options.path == '/Persons') {
+          handler.resolve(_noPeople(options));
+          return;
+        }
         final startIndex = options.queryParameters['StartIndex'] as int;
         starts.add(startIndex);
         if (startIndex == 0) {
@@ -344,6 +356,12 @@ void main() {
     expect(find.byType(PhotoViewerScreen), findsOneWidget);
   });
 }
+
+Response<dynamic> _noPeople(RequestOptions options) => Response(
+  requestOptions: options,
+  statusCode: 200,
+  data: const {'Items': [], 'TotalRecordCount': 0},
+);
 
 EmbyApi _api(
   void Function(RequestOptions options, RequestInterceptorHandler handler)

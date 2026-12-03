@@ -12,6 +12,7 @@ import '../core/diagnostic_log.dart';
 import '../core/server_scope.dart';
 import '../data/emby_api.dart';
 import '../models/emby_models.dart';
+import '../playback/multipart_media.dart';
 import 'download_assets.dart';
 import 'download_asset_verifier.dart';
 import 'download_cleanup.dart';
@@ -426,6 +427,10 @@ class DownloadService extends ChangeNotifier {
         : item;
     _ensureActive();
     final sources = fullItem.mediaSources;
+    if (hasMultipartDiscoveryHint(fullItem) ||
+        api.knownMultipart(fullItem.id)?.isMultipart == true) {
+      throw const EmbyApiException('暂不支持分段媒体整组下载');
+    }
     if (sources.isEmpty) {
       throw const EmbyApiException('服务器没有返回可下载的原始媒体源');
     }

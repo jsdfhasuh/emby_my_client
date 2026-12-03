@@ -69,3 +69,7 @@ abstract interface class InlinePlaybackSession implements Listenable {
   Future<void> handleMemoryPressure();
   Future<void> shutdown();
 }
+
+abstract interface class InlinePlaybackVolume {
+  Future<void> setMuted(bool muted);
+}

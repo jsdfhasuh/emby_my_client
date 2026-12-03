@@ -4,6 +4,7 @@ import 'strm_direct_play_policy.dart';
 import 'package:dio/dio.dart';
 import '../data/emby_api.dart';
 import '../models/emby_models.dart';
+import 'multipart_media.dart';
 
 abstract interface class PlaybackStreamResolver {
   bool get canForceTranscode;
@@ -11,6 +12,7 @@ abstract interface class PlaybackStreamResolver {
   Future<PlaybackPlan> resolve(
     EmbyItem item, {
     String? mediaSourceId,
+    int? startTimeTicks,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
@@ -22,11 +24,12 @@ abstract interface class PlaybackStreamResolver {
 }
 
 class EmbyStreamResolver implements PlaybackStreamResolver {
-  EmbyStreamResolver(this.api, {StrmTrace? trace})
+  EmbyStreamResolver(this.api, {StrmTrace? trace, this.physicalSources})
     : trace = trace ?? StrmTrace();
   final StrmTrace trace;
 
   final EmbyApi api;
+  final PhysicalPlaybackSources? physicalSources;
   final Object _itemSession = Object();
   final Set<String> _strmSources = {};
   CancelToken? _pending;
@@ -45,6 +48,7 @@ class EmbyStreamResolver implements PlaybackStreamResolver {
   Future<PlaybackPlan> resolve(
     EmbyItem item, {
     String? mediaSourceId,
+    int? startTimeTicks,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
@@ -66,6 +70,8 @@ class EmbyStreamResolver implements PlaybackStreamResolver {
         isCurrent: () => generation == _generation,
         knownStrm: _strmSources.contains('${item.id}:$mediaSourceId'),
         mediaSourceId: mediaSourceId,
+        startTimeTicks: startTimeTicks,
+        physicalSources: physicalSources,
         audioStreamIndex: audioStreamIndex,
         subtitleStreamIndex: subtitleStreamIndex,
         subtitleDisabled: subtitleDisabled,

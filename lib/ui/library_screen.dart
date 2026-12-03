@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/rendering.dart';
 
 import '../core/diagnostic_log.dart';
@@ -35,7 +36,9 @@ import '../settings/library_sort_preferences.dart';
 import 'item_detail_screen.dart';
 import 'home_shell_navigation.dart';
 import 'photos/photo_viewer_screen.dart';
-import 'player_screen.dart';
+import 'media_playback_launcher.dart';
+import 'media_quick_actions.dart';
+import 'widgets/media_skeleton.dart';
 import 'offline_playback_entry.dart';
 import 'widgets/offline_browse_banner.dart';
 import 'widgets/library_alphabet_navigation.dart';
@@ -403,6 +406,7 @@ class LibraryBrowseScreen extends StatefulWidget {
     this.initialState = const LibraryBrowseState(),
     LibraryContentProfile? profile,
   }) : libraryRoot = view,
+       ancestors = const [],
        profile =
            profile ??
            LibraryContentProfile.fromCollectionType(view.collectionType),
@@ -419,6 +423,7 @@ class LibraryBrowseScreen extends StatefulWidget {
     this.platformCapabilities,
     this.initialState = const LibraryBrowseState.directory(),
     this.libraryRoot,
+    this.ancestors = const [],
     LibraryContentProfile? profile,
   }) : sortPreferenceStore = null,
        assert(initialState.scope == LibraryBrowseScope.directory),
@@ -442,6 +447,7 @@ class LibraryBrowseScreen extends StatefulWidget {
     LibraryContentProfile? profile,
   }) : sortPreferenceStore = null,
        libraryRoot = libraryRoot ?? view,
+       ancestors = const [],
        initialState = initialState ?? LibraryBrowseState.facet(facet),
        profile =
            profile ??
@@ -460,12 +466,22 @@ class LibraryBrowseScreen extends StatefulWidget {
   final HomeShellNavigationActions? navigationActions;
   final PlatformCapabilities? platformCapabilities;
   final EmbyItem? libraryRoot;
+  final List<(String, Route<dynamic>)> ancestors;
   final LibrarySortPreferenceStore? sortPreferenceStore;
   final LibraryBrowseState initialState;
   final _LibraryBrowsePageKind _pageKind;
 
   @override
   State<LibraryBrowseScreen> createState() => _LibraryBrowseScreenState();
+}
+
+enum _LibraryDensity {
+  compact('紧凑网格'),
+  standard('标准海报'),
+  details('详情列表');
+
+  const _LibraryDensity(this.label);
+  final String label;
 }
 
 extension on LibraryBrowseScope {
@@ -1264,6 +1280,47 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   int? _pendingLocalScanRestoreGeneration;
   int? _pendingLocalScanRestoreToken;
   bool _preparingPlaybackQueue = false;
+  _LibraryDensity _density = _LibraryDensity.standard;
+  SharedPreferencesAsync get _densityPreferences => SharedPreferencesAsync();
+  String get _densityKey => 'library.${widget.api.scope.databaseKey}.density';
+
+  Future<void> _restoreDensity() async {
+    try {
+      final name = await _densityPreferences.getString(_densityKey);
+      final density = _LibraryDensity.values
+          .where((value) => value.name == name)
+          .firstOrNull;
+      if (mounted && density != null) _changeDensity(density, persist: false);
+    } catch (_) {}
+  }
+
+  void _changeDensity(_LibraryDensity density, {bool persist = true}) {
+    if (density == _density) return;
+    final geometry = _latestGridGeometry;
+    final constraints = _latestGridConstraints;
+    String? anchor;
+    if (geometry != null && constraints != null) {
+      final index = geometry
+          .getLayout(constraints)
+          .getMinChildIndexForScrollOffset(constraints.scrollOffset);
+      if (index < _displayItems.length) anchor = _displayItems[index].id;
+    }
+    setState(() => _density = density);
+    if (anchor != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scheduleViewerPositionRestore(anchor);
+      });
+    }
+    if (persist) {
+      unawaited(_saveDensity(density));
+    }
+  }
+
+  Future<void> _saveDensity(_LibraryDensity density) async {
+    try {
+      await _densityPreferences.setString(_densityKey, density.name);
+    } catch (_) {}
+  }
 
   @override
   List<String> get debugLoadedItemIds =>
@@ -1475,23 +1532,51 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   LibraryGridGeometry _gridGeometry(
     BuildContext context,
     bool largeIPadLandscape,
-  ) => switch (_state.scope) {
-    LibraryBrowseScope.directory =>
-      largeIPadLandscape
-          ? libraryIPadDirectoryGridGeometry
-          : libraryDirectoryGridGeometry,
-    LibraryBrowseScope.genres || LibraryBrowseScope.tags =>
-      largeIPadLandscape
-          ? libraryIPadFacetGridGeometry
-          : libraryFacetGridGeometry,
-    LibraryBrowseScope.media ||
-    LibraryBrowseScope.favorites ||
-    LibraryBrowseScope.facet => _mediaGridGeometry(context, largeIPadLandscape),
-  };
+  ) {
+    if (_density == _LibraryDensity.details) {
+      return const LibraryMediaGridGeometry(
+        crossAxisCount: 1,
+        mainAxisExtent: 82,
+        mainAxisSpacing: 4,
+      );
+    }
+    if (_density == _LibraryDensity.compact) {
+      if (_state.scope == LibraryBrowseScope.directory || _usesMixedCards) {
+        return const LibraryMixedGridGeometry(
+          maxCrossAxisExtent: 170,
+          childAspectRatio: 1,
+        );
+      }
+      if (_usesPhotoCards) {
+        return const LibraryPhotoGridGeometry(maxCrossAxisExtent: 140);
+      }
+      return const LibraryMediaGridGeometry(
+        maxCrossAxisExtent: 135,
+        childAspectRatio: .43,
+      );
+    }
+    return switch (_state.scope) {
+      LibraryBrowseScope.directory =>
+        largeIPadLandscape
+            ? libraryIPadDirectoryGridGeometry
+            : libraryDirectoryGridGeometry,
+      LibraryBrowseScope.genres || LibraryBrowseScope.tags =>
+        largeIPadLandscape
+            ? libraryIPadFacetGridGeometry
+            : libraryFacetGridGeometry,
+      LibraryBrowseScope.media ||
+      LibraryBrowseScope.favorites ||
+      LibraryBrowseScope.facet => _mediaGridGeometry(
+        context,
+        largeIPadLandscape,
+      ),
+    };
+  }
 
   @override
   void initState() {
     super.initState();
+    unawaited(_restoreDensity());
     _rootPreference = LibrarySortPreference(
       scope: widget.initialState.scope,
       sortBy: widget.initialState.sortBy,
@@ -2714,14 +2799,12 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       if (mounted) setState(() => _preparingPlaybackQueue = false);
     }
     if (!mounted || queue.items.isEmpty) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(
-          api: widget.api,
-          item: queue.items.first,
-          queue: queue,
-        ),
-      ),
+    await openMediaPlayback(
+      context,
+      api: widget.api,
+      downloads: widget.downloads,
+      item: queue.items.first,
+      queue: queue,
     );
     if (!mounted) return;
     try {
@@ -2894,6 +2977,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   Future<void> _open(EmbyItem item) async {
     switch (resolveLibraryEntryAction(widget.profile, _state.scope, item)) {
       case LibraryEntryAction.openDirectory:
+        final route = ModalRoute.of(context);
         await Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => LibraryBrowseScreen.directory(
@@ -2905,6 +2989,10 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
               navigationActions: widget.navigationActions,
               platformCapabilities: widget.platformCapabilities,
               libraryRoot: widget.libraryRoot,
+              ancestors: [
+                ...widget.ancestors,
+                if (route != null) (widget.view.name, route),
+              ],
               profile: widget.profile,
               initialState: _state.scope == LibraryBrowseScope.directory
                   ? LibraryBrowseState.directory(
@@ -3031,12 +3119,45 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       gridDelegate: geometry,
       delegate: SliverChildBuilderDelegate((context, index) {
         final item = items[index];
+        final count = widget.api.confirmedPartCount(item.id);
+        if (_density == _LibraryDensity.details) {
+          return ListTile(
+            key: ValueKey('library-item-${item.id}'),
+            leading: SizedBox(
+              width: 74,
+              height: 52,
+              child: EmbyImage(
+                request: widget.api.imageRequest(item),
+                fit: BoxFit.cover,
+              ),
+            ),
+            title: Text(
+              item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              item.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: count != null && count > 1
+                ? Text('$count Part')
+                : item.hasAdditionalParts
+                ? const Text('多段')
+                : null,
+            onTap: () => _open(item),
+            onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
+          );
+        }
         return switch (_state.scope) {
           LibraryBrowseScope.directory => LibraryDirectoryEntryCard(
             key: ValueKey('library-group-${item.id}'),
             item: item,
             imageRequest: widget.api.imageRequest(item, maxWidth: 600),
             onTap: () => _open(item),
+            confirmedPartCount: count,
+            onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
           ),
           LibraryBrowseScope.genres ||
           LibraryBrowseScope.tags => _LibraryFacetCard(
@@ -3082,6 +3203,8 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         item: item,
         imageRequest: widget.api.imageRequest(item, maxWidth: 600),
         onTap: () => _open(item),
+        confirmedPartCount: widget.api.confirmedPartCount(item.id),
+        onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
       );
     }
     return MediaPosterCard(
@@ -3090,8 +3213,65 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       width: double.infinity,
       imageRequest: widget.api.imageRequest(item),
       onTap: () => _open(item),
+      confirmedPartCount: widget.api.confirmedPartCount(item.id),
+      onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
     );
   }
+
+  Future<void> _showQuickActions(EmbyItem item) => showMediaQuickActions(
+    context,
+    api: widget.api,
+    item: item,
+    downloads: widget.downloads,
+    refresh: () => _refreshUserData([item.id]),
+  );
+
+  Widget _browseViewControls() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    child: Row(
+      children: [
+        Expanded(
+          child: _state.scope != LibraryBrowseScope.directory
+              ? const SizedBox.shrink()
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final (label, route) in widget.ancestors) ...[
+                        TextButton(
+                          onPressed: () {
+                            if (route.isActive) {
+                              Navigator.of(context).popUntil(
+                                (current) => identical(current, route),
+                              );
+                            }
+                          },
+                          child: Text(label),
+                        ),
+                        const Icon(Icons.chevron_right, size: 16),
+                      ],
+                      Text(widget.view.name),
+                    ],
+                  ),
+                ),
+        ),
+        PopupMenuButton<_LibraryDensity>(
+          tooltip: '切换浏览视图',
+          icon: Icon(
+            _density == _LibraryDensity.details
+                ? Icons.view_list_outlined
+                : Icons.grid_view,
+          ),
+          initialValue: _density,
+          onSelected: _changeDensity,
+          itemBuilder: (_) => [
+            for (final density in _LibraryDensity.values)
+              PopupMenuItem(value: density, child: Text(density.label)),
+          ],
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -3173,6 +3353,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                     )
                   else
                     SliverToBoxAdapter(child: _buildSectionSummary(context)),
+                  if (_state.scope == LibraryBrowseScope.directory ||
+                      _isMediaScope)
+                    SliverToBoxAdapter(child: _browseViewControls()),
                   if (_alphabetEnabled && !_state.alphabetFilter.isAll)
                     SliverToBoxAdapter(
                       child: LibraryAlphabetFilterChip(
@@ -3188,7 +3371,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                         _schedulePendingPositionRestore();
                         return SliverFillRemaining(
                           child: _loading
-                              ? const Center(child: CircularProgressIndicator())
+                              ? const MediaSkeleton()
                               : _loadFailed
                               ? _FixedLibraryErrorState(onRetry: _retryLoad)
                               : EmptyState(

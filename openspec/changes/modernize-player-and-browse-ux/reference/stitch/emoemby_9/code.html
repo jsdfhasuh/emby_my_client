@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+
+<html class="h-full" lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>EmoEmby 电影级播放器 · 编辑连播队列</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              DEFAULT: '#55b948',
+              hover: '#46a03b',
+              glow: 'rgba(85, 185, 72, 0.25)',
+              subtle: 'rgba(85, 185, 72, 0.12)'
+            },
+            amberBadge: {
+              DEFAULT: '#f59e0b',
+              bg: 'rgba(245, 158, 11, 0.15)',
+              border: 'rgba(245, 158, 11, 0.35)'
+            }
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    /* Custom sleek scrollbar */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.02);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.15);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+  </style>
+</head>
+<body class="h-full w-full bg-[#0c0f11] text-gray-100 overflow-hidden font-sans select-none antialiased">
+<!-- Main Viewport (16:9 Fullscreen Landscape Experience) -->
+<div class="relative w-full h-full flex overflow-hidden">
+<!-- ======================================================== -->
+<!-- LEFT ~66%: Live Continuous Cinema Playback Video Canvas  -->
+<!-- ======================================================== -->
+<div class="relative flex-1 h-full overflow-hidden bg-black flex flex-col justify-between">
+<!-- Background Live Cinema Frame -->
+<img alt="星际穿越 电影画面" class="absolute inset-0 w-full h-full object-cover pointer-events-none" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAgwLno3wnyFDC6zsmbvEpzKIPG3QJJDtTGRQ3aZPJwB-pf77hvxb6og-v0g9jeqtnQsclN4wWeEzVcpdSTOAhxIkbKXZnT1PUlpmXiUf_F3wCzBzyEme0uzjR3gjxVMEaK8DgbL3tNRowwUMM12wT1iLyc8EMP-DYbT8urV7-SQ6IYh4KQdcUXc3Ro4QMRurpFaH3qwA1DkhJ1LOPkogebux5vquDjf4XzGZqerTDLw39Gdh5LkZF_br9j3JORRA"/>
+<!-- Subtle Dark Overlay Gradients for Player UI Readability -->
+<div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/70 pointer-events-none"></div>
+<!-- Top Overlay Bar (Left Video Player Area) -->
+<div class="relative z-10 p-6 flex items-center justify-between pointer-events-auto">
+<div class="flex items-center space-x-4">
+<button class="w-10 h-10 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md flex items-center justify-center text-white/90 transition-all border border-white/10 active:scale-95">
+<i class="fa-solid fa-arrow-left text-sm"></i>
+</button>
+<div>
+<div class="flex items-center space-x-2.5">
+<h1 class="text-lg font-bold text-white tracking-wide drop-shadow-md">星际穿越 (2014)</h1>
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium bg-brand/20 text-[#6ee05f] border border-brand/30 backdrop-blur-md">
+<span class="w-1.5 h-1.5 rounded-full bg-[#55b948] animate-pulse"></span>
+                当前播放 · 样片-part1.mp4
+              </span>
+</div>
+<p class="text-xs text-white/60 font-mono mt-0.5">多段连播会话进行中 · 编辑草稿不会打断当前画面</p>
+</div>
+</div>
+<div class="flex items-center space-x-3 text-xs font-mono text-white/80">
+<span class="px-2.5 py-1 rounded bg-black/50 border border-white/10 backdrop-blur-md flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-emerald-400"></span> 4K HDR · 直接播放
+          </span>
+<span class="px-2.5 py-1 rounded bg-black/50 border border-white/10 backdrop-blur-md text-white/70">
+            15:04 · 预计 15:35 结束
+          </span>
+</div>
+</div>
+<!-- Center Cinema Space (Unobstructed View of Black Hole & Astronaut) -->
+<div class="flex-1 flex flex-col items-center justify-end pb-12 pointer-events-none">
+<!-- Subtitle -->
+<div class="inline-block px-5 py-1.5 rounded-lg bg-black/60 backdrop-blur-md text-white font-medium text-lg tracking-wider border border-white/10 shadow-2xl">
+          不要温和地走进那个良夜
+        </div>
+</div>
+<!-- Bottom Player Control Overlay (Left Video Player Area) -->
+<div class="relative z-10 px-8 pb-7 pt-4 pointer-events-auto">
+<!-- Progress Bar Container -->
+<div class="group relative cursor-pointer mb-3 py-1">
+<!-- Time Track -->
+<div class="h-1.5 w-full bg-white/20 rounded-full overflow-hidden relative">
+<!-- Part 1 buffered / completed indicator -->
+<div class="absolute left-0 top-0 bottom-0 bg-white/30" style="width: 100%;"></div>
+<!-- Current active playback progress (part 1 ~ 00:18:40 / 31:47) -->
+<div class="absolute left-0 top-0 bottom-0 bg-[#55b948] shadow-[0_0_12px_#55b948]" style="width: 58.7%;"></div>
+</div>
+<!-- Scrubber Thumb -->
+<div class="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 bg-white rounded-full border-2 border-[#55b948] shadow-[0_0_8px_rgba(0,0,0,0.8)] -translate-x-1/2 opacity-90 group-hover:scale-125 transition-transform" style="left: 58.7%;"></div>
+</div>
+<!-- Player Buttons & Timecode -->
+<div class="flex items-center justify-between text-white/90">
+<div class="flex items-center space-x-4">
+<button class="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-white transition-colors">
+<i class="fa-solid fa-play text-sm"></i>
+</button>
+<button class="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-white/75 hover:text-white transition-colors">
+<i class="fa-solid fa-backward-step text-sm"></i>
+</button>
+<button class="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-white/75 hover:text-white transition-colors">
+<i class="fa-solid fa-forward-step text-sm"></i>
+</button>
+<div class="text-xs font-mono tracking-tight text-white/80 ml-2">
+<span class="text-[#55b948] font-semibold">00:18:40</span>
+<span class="text-white/40"> / </span>
+<span>00:31:47</span>
+<span class="text-white/40 text-[11px] ml-1.5">(本段剩余 13:07)</span>
+</div>
+</div>
+<!-- Quick Actions on Bottom Left Bar -->
+<div class="flex items-center space-x-2 text-xs">
+<div class="flex items-center space-x-1 px-2.5 py-1 rounded bg-[#55b948]/20 border border-[#55b948]/40 text-[#6fe260] font-medium">
+<i class="fa-solid fa-layer-group text-[11px]"></i>
+<span>队列编辑中 (草稿)</span>
+</div>
+<button class="px-2.5 py-1 rounded bg-black/40 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white transition-colors">
+<i class="fa-regular fa-closed-captioning mr-1"></i>简中 ASS
+            </button>
+<button class="px-2.5 py-1 rounded bg-black/40 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white transition-colors">
+<i class="fa-solid fa-volume-high mr-1"></i>国语/原声
+            </button>
+</div>
+</div>
+</div>
+</div>
+<!-- ======================================================== -->
+<!-- RIGHT ~34% (390px): Frosted Glass Side-Sheet Drawer      -->
+<!-- '编辑本次连播队列 (自选连播草稿)'                         -->
+<!-- ======================================================== -->
+<aside class="w-[390px] h-full flex-shrink-0 bg-[#171b1d]/90 backdrop-blur-2xl border-l border-white/10 shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col z-30 relative animate-in slide-in-from-right duration-300">
+<!-- Drawer Header -->
+<div class="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-black/20">
+<div class="flex items-center space-x-3">
+<button class="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 flex items-center justify-center text-white/80 hover:text-white transition-all border border-white/5 active:scale-95" title="返回播放选项">
+<i class="fa-solid fa-arrow-left text-xs"></i>
+</button>
+<div>
+<div class="flex items-center gap-2">
+<h2 class="text-sm font-bold text-white tracking-wide">编辑连播队列</h2>
+<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
+<i class="fa-solid fa-pen-ruler text-[9px]"></i>
+                自选连播 · 草稿
+              </span>
+</div>
+<p class="text-[11px] text-white/40 mt-0.5 font-mono">自定义起播与续播次序</p>
+</div>
+</div>
+<button class="w-7 h-7 rounded-lg text-white/40 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors" title="关闭抽屉">
+<i class="fa-solid fa-xmark text-sm"></i>
+</button>
+</div>
+<!-- Instruction Tip Bar -->
+<div class="px-4 py-2.5 bg-amber-500/[0.07] border-b border-amber-500/20 flex items-start space-x-2 text-[11px] text-amber-200/90 leading-relaxed">
+<i class="fa-solid fa-circle-info text-amber-400 mt-0.5 text-xs flex-shrink-0"></i>
+<span>勾选要连播的文件并用上下箭头调整顺序，确认后返回播放选项，点击播放才切换会话。</span>
+</div>
+<!-- Drawer Middle Body: Interactive Reorderable File List -->
+<div class="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+<div class="flex items-center justify-between text-[11px] text-white/40 px-1 font-mono uppercase tracking-wider">
+<span>文件待播清单 (拖拽 / 箭头)</span>
+<span class="text-emerald-400 font-sans font-medium">已选 2 / 3</span>
+</div>
+<!-- ROW 1: Checked ☑ in #55B948, HIGHLIGHTED (Custom order #1, C -> A) -->
+<div class="group relative rounded-xl p-3.5 bg-gradient-to-r from-[#1e2528] to-[#191f21] border border-[#55b948]/50 shadow-[0_4px_20px_rgba(85,185,72,0.12)] transition-all">
+<div class="flex items-start space-x-3">
+<!-- Checkbox Checked (Custom Brand Green) -->
+<label class="relative flex items-center justify-center mt-1 cursor-pointer">
+<input checked="" class="sr-only peer" type="checkbox"/>
+<div class="w-5 h-5 rounded bg-[#55b948] flex items-center justify-center text-white shadow-sm ring-2 ring-[#55b948]/30 transition-transform active:scale-90">
+<i class="fa-solid fa-check text-xs"></i>
+</div>
+</label>
+<!-- Row Info -->
+<div class="flex-1 min-w-0">
+<div class="flex items-center space-x-2 mb-1">
+<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#55b948] text-[#0a1a08] tracking-tight uppercase shadow-sm">
+                  #1 新首位 · 起播
+                </span>
+<span class="text-xs font-semibold text-white truncate">编号段 2</span>
+</div>
+<!-- Mono File Name & Duration -->
+<div class="flex items-center justify-between font-mono text-xs">
+<div class="text-[#6fe260] font-medium truncate flex items-center gap-1">
+<i class="fa-regular fa-file-video text-[10px] opacity-75"></i>
+<span>样片-part2.mp4</span>
+</div>
+<span class="text-white/90 font-semibold bg-white/10 px-1.5 py-0.5 rounded text-[11px]">08:30</span>
+</div>
+<p class="text-[10px] text-white/50 mt-1 font-mono">原顺序: Part 3 ➔ 现将优先从此文件开播</p>
+</div>
+<!-- Reorder Controls on Right (Up disabled/muted, Down crisp green) -->
+<div class="flex flex-col space-y-1.5 pl-1.5 border-l border-white/10">
+<button class="w-7 h-7 rounded-lg bg-white/[0.03] text-white/20 flex items-center justify-center cursor-not-allowed border border-white/5" disabled="" title="已是首位">
+<i class="fa-solid fa-arrow-up text-xs"></i>
+</button>
+<button class="w-7 h-7 rounded-lg bg-[#55b948]/20 hover:bg-[#55b948] text-[#6ee05f] hover:text-white border border-[#55b948]/40 hover:border-[#55b948] flex items-center justify-center transition-all active:scale-95 shadow-sm" title="下移一位">
+<i class="fa-solid fa-arrow-down text-xs"></i>
+</button>
+</div>
+</div>
+</div>
+<!-- ROW 2: Checked ☑ in #55B948 (Custom order #2) -->
+<div class="group relative rounded-xl p-3.5 bg-[#181c1e] hover:bg-[#1c2124] border border-white/10 hover:border-white/20 transition-all shadow-sm">
+<div class="flex items-start space-x-3">
+<!-- Checkbox Checked -->
+<label class="relative flex items-center justify-center mt-1 cursor-pointer">
+<input checked="" class="sr-only peer" type="checkbox"/>
+<div class="w-5 h-5 rounded bg-[#55b948] flex items-center justify-center text-white shadow-sm ring-1 ring-[#55b948]/30 transition-transform active:scale-90">
+<i class="fa-solid fa-check text-xs"></i>
+</div>
+</label>
+<!-- Row Info -->
+<div class="flex-1 min-w-0">
+<div class="flex items-center space-x-2 mb-1">
+<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white/15 text-white/90 font-mono">
+                  #2
+                </span>
+<span class="text-xs font-semibold text-white/95 truncate">无编号主文件</span>
+</div>
+<!-- Mono File Name & Duration -->
+<div class="flex items-center justify-between font-mono text-xs">
+<div class="text-white/80 font-medium truncate flex items-center gap-1">
+<i class="fa-regular fa-file-video text-[10px] opacity-60"></i>
+<span>样片.mp4</span>
+</div>
+<span class="text-white/70 bg-white/5 px-1.5 py-0.5 rounded text-[11px]">51:10</span>
+</div>
+<p class="text-[10px] text-white/40 mt-1 font-mono">原顺序: Part 1 ➔ 播放完上一段后自动衔接</p>
+</div>
+<!-- Reorder Controls on Right (Up enabled, Down disabled at bottom of checked list) -->
+<div class="flex flex-col space-y-1.5 pl-1.5 border-l border-white/10">
+<button class="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 hover:text-white border border-white/10 flex items-center justify-center transition-all active:scale-95" title="上移一位">
+<i class="fa-solid fa-arrow-up text-xs"></i>
+</button>
+<button class="w-7 h-7 rounded-lg bg-white/[0.03] text-white/20 flex items-center justify-center cursor-not-allowed border border-white/5" disabled="" title="已是有效队列末位">
+<i class="fa-solid fa-arrow-down text-xs"></i>
+</button>
+</div>
+</div>
+</div>
+<!-- ROW 3: Unchecked ☐, Dimmed Opacity 55% (Skipped file B) -->
+<div class="group relative rounded-xl p-3.5 bg-[#141719]/60 border border-white/[0.06] opacity-55 hover:opacity-75 transition-all">
+<div class="flex items-start space-x-3">
+<!-- Checkbox Unchecked -->
+<label class="relative flex items-center justify-center mt-1 cursor-pointer">
+<input class="sr-only peer" type="checkbox"/>
+<div class="w-5 h-5 rounded border border-white/30 bg-black/40 hover:border-white/60 transition-colors flex items-center justify-center">
+</div>
+</label>
+<!-- Row Info -->
+<div class="flex-1 min-w-0">
+<div class="flex items-center space-x-2 mb-1">
+<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-500/10 text-red-300/80 border border-red-500/20">
+                  已跳过
+                </span>
+<span class="text-xs font-medium text-white/70 truncate line-through">编号段 1</span>
+</div>
+<!-- Mono File Name & Duration -->
+<div class="flex items-center justify-between font-mono text-xs">
+<div class="text-white/50 truncate flex items-center gap-1">
+<i class="fa-regular fa-file-video text-[10px] opacity-40"></i>
+<span>样片-part1.mp4</span>
+</div>
+<span class="text-white/40 text-[11px]">31:47</span>
+</div>
+<p class="text-[10px] text-amber-400/70 mt-1 font-mono">
+<i class="fa-regular fa-circle-xmark mr-0.5"></i> 不计入本次队列与观看记录
+              </p>
+</div>
+<!-- Reorder Controls on Right (Muted when skipped) -->
+<div class="flex flex-col space-y-1.5 pl-1.5 border-l border-white/10">
+<button class="w-7 h-7 rounded-lg bg-white/[0.02] text-white/15 flex items-center justify-center cursor-not-allowed border border-white/5" disabled="">
+<i class="fa-solid fa-arrow-up text-xs"></i>
+</button>
+<button class="w-7 h-7 rounded-lg bg-white/[0.02] text-white/15 flex items-center justify-center cursor-not-allowed border border-white/5" disabled="">
+<i class="fa-solid fa-arrow-down text-xs"></i>
+</button>
+</div>
+</div>
+</div>
+<!-- Draft Summary Box -->
+<div class="mt-4 p-3.5 rounded-xl bg-black/40 border border-white/10 space-y-2">
+<div class="flex items-center justify-between">
+<span class="text-xs font-semibold text-white/90 flex items-center gap-1.5">
+<i class="fa-solid fa-sliders text-[#55b948]"></i>
+              本次自选顺序
+            </span>
+<span class="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-[#6fe260] font-mono text-[11px] font-medium">
+              共 2 个文件 · 59:40
+            </span>
+</div>
+<div class="p-2 rounded bg-white/[0.04] border border-white/5 font-mono text-xs text-white/80 break-all leading-relaxed flex items-center space-x-1.5">
+<span class="text-[#55b948] font-bold">1.</span>
+<span class="text-white">样片-part2.mp4</span>
+<i class="fa-solid fa-arrow-right text-[10px] text-white/30 mx-1"></i>
+<span class="text-[#55b948] font-bold">2.</span>
+<span class="text-white">样片.mp4</span>
+</div>
+<div class="text-[10px] text-white/40 flex items-center justify-between pt-0.5">
+<span>跳过项：样片-part1.mp4 (当前正在播)</span>
+<span class="text-amber-400/80">点击「使用这个队列」生效</span>
+</div>
+</div>
+</div>
+<!-- Drawer Footer Controls -->
+<div class="p-4 border-t border-white/10 bg-black/30 space-y-3">
+<!-- Top Link Button: Reset to Default -->
+<button class="w-full py-1.5 text-xs text-white/50 hover:text-white hover:bg-white/5 rounded-lg transition-colors flex items-center justify-center gap-1.5 active:scale-98">
+<i class="fa-solid fa-rotate-left text-[11px]"></i>
+<span>恢复默认队列 (A → B → C)</span>
+</button>
+<!-- Bottom Action Buttons: Cancel vs Apply -->
+<div class="grid grid-cols-2 gap-2.5">
+<button class="py-2.5 px-3 rounded-xl border border-white/15 hover:border-white/30 bg-white/5 hover:bg-white/10 text-white/80 hover:text-white text-xs font-semibold transition-all active:scale-95 flex items-center justify-center gap-1.5">
+<i class="fa-solid fa-xmark text-xs opacity-70"></i>
+<span>取消草稿</span>
+</button>
+<button class="py-2.5 px-3 rounded-xl bg-[#55b948] hover:bg-[#49a63e] active:scale-95 text-[#0a1b08] hover:text-black text-xs font-bold transition-all shadow-[0_0_20px_rgba(85,185,72,0.35)] flex items-center justify-center gap-1.5">
+<i class="fa-solid fa-check text-xs"></i>
+<span>使用这个队列</span>
+</button>
+</div>
+</div>
+</aside>
+</div>
+</body>
+</html>

@@ -12,10 +12,16 @@ class ConfiguredPlaybackVideo extends StatelessWidget {
     required this.controller,
     required this.fit,
     required this.settings,
+    this.renderTextLayer = true,
+    this.subtitleBackground = 0,
+    this.subtitleBorder = 2,
   });
   final VideoController controller;
   final BoxFit fit;
   final PlaybackSettings settings;
+  final bool renderTextLayer;
+  final int subtitleBackground;
+  final double subtitleBorder;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -29,12 +35,15 @@ class ConfiguredPlaybackVideo extends StatelessWidget {
           visible: false,
         ),
       ),
-      Positioned.fill(
-        child: ConfiguredPlaybackSubtitles(
-          controller: controller,
-          settings: settings,
+      if (renderTextLayer)
+        Positioned.fill(
+          child: ConfiguredPlaybackSubtitles(
+            controller: controller,
+            settings: settings,
+            backgroundAlpha: subtitleBackground,
+            borderSize: subtitleBorder,
+          ),
         ),
-      ),
     ],
   );
 }
@@ -46,9 +55,13 @@ class ConfiguredPlaybackSubtitles extends StatelessWidget {
     super.key,
     required this.controller,
     required this.settings,
+    this.backgroundAlpha = 0,
+    this.borderSize = 2,
   });
   final VideoController controller;
   final PlaybackSettings settings;
+  final int backgroundAlpha;
+  final double borderSize;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -79,6 +92,9 @@ class ConfiguredPlaybackSubtitles extends StatelessWidget {
                 height: 1.4,
                 fontSize: settings.subtitleFontSize.clamp(16, 96).toDouble(),
                 color: Color(settings.subtitleColor),
+                backgroundColor: backgroundAlpha == 0
+                    ? null
+                    : Color(backgroundAlpha << 24),
                 shadows: [
                   for (final offset in const [
                     Offset(-1, -1),
@@ -88,8 +104,8 @@ class ConfiguredPlaybackSubtitles extends StatelessWidget {
                   ])
                     Shadow(
                       color: Color(settings.subtitleOutlineColor),
-                      offset: offset,
-                      blurRadius: 1,
+                      offset: offset * (borderSize / 2),
+                      blurRadius: borderSize / 2,
                     ),
                 ],
               ),

@@ -2746,6 +2746,7 @@ class _PlanResolver implements PlaybackStreamResolver {
   Future<PlaybackPlan> resolve(
     EmbyItem item, {
     String? mediaSourceId,
+    int? startTimeTicks,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,
@@ -3211,6 +3212,7 @@ class _DelayedResolver implements PlaybackStreamResolver {
   Future<PlaybackPlan> resolve(
     EmbyItem item, {
     String? mediaSourceId,
+    int? startTimeTicks,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
     bool subtitleDisabled = false,

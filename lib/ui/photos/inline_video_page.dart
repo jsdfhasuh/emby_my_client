@@ -19,6 +19,10 @@ class InlineVideoPage extends StatefulWidget {
     required this.onSeek,
     required this.onRetry,
     required this.onSeekInteractionChanged,
+    this.onFullscreen,
+    this.onMute,
+    this.muted = false,
+    this.partLabel,
   });
 
   final String itemId;
@@ -31,6 +35,10 @@ class InlineVideoPage extends StatefulWidget {
   final ValueChanged<Duration> onSeek;
   final VoidCallback onRetry;
   final ValueChanged<bool> onSeekInteractionChanged;
+  final VoidCallback? onFullscreen;
+  final VoidCallback? onMute;
+  final bool muted;
+  final String? partLabel;
 
   @override
   State<InlineVideoPage> createState() => _InlineVideoPageState();
@@ -79,6 +87,31 @@ class _InlineVideoPageState extends State<InlineVideoPage> {
           if (state.phase == InlinePlaybackPhase.loading)
             _buildLoadingIndicator(),
           if (state.hasError) _buildFailure(),
+          if (widget.isActive && widget.onFullscreen != null)
+            Positioned(
+              top: 54,
+              right: 16,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.partLabel case final label?)
+                    Chip(label: Text(label)),
+                  if (state.isReady && widget.onMute != null)
+                    IconButton.filledTonal(
+                      tooltip: widget.muted ? '取消静音' : '静音',
+                      onPressed: widget.onMute,
+                      icon: Icon(
+                        widget.muted ? Icons.volume_off : Icons.volume_up,
+                      ),
+                    ),
+                  IconButton.filledTonal(
+                    tooltip: widget.partLabel == null ? '全屏播放' : '分段全屏播放',
+                    onPressed: widget.onFullscreen,
+                    icon: const Icon(Icons.fullscreen),
+                  ),
+                ],
+              ),
+            ),
           if (state.isReady) ...[
             if (!state.isPlaying) _buildCenterPlay(state),
             if (state.isBuffering) _buildLoadingIndicator(),

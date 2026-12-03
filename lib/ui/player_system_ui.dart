@@ -56,6 +56,16 @@ class DefaultPlayerSystemUiController implements PlayerSystemUiController {
     if (firstError != null) throw firstError;
   }
 
+  Future<void> applyVideoOrientation({required bool portrait}) =>
+      chrome.setPreferredOrientations(
+        portrait
+            ? const [DeviceOrientation.portraitUp]
+            : const [
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ],
+      );
+
   @override
   Future<void> restoreAfterPlayback() async {
     Object? firstError;

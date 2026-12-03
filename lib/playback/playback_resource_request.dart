@@ -424,6 +424,7 @@ class SelectedSourceSnapshot {
     required PlaybackResourceIdentity identity,
     required Uri embyServer,
     required this.playSessionId,
+    Duration? duration,
     bool Function()? isSessionActive,
     StrmTrace? trace,
   }) : request = PlaybackResourceRequest(
@@ -439,9 +440,11 @@ class SelectedSourceSnapshot {
            (stream) => Map<String, dynamic>.unmodifiable(stream),
          ),
        ),
-       duration = source.runTimeTicks == null
-           ? null
-           : Duration(microseconds: source.runTimeTicks! ~/ 10),
+       duration =
+           duration ??
+           (source.runTimeTicks == null
+               ? null
+               : Duration(microseconds: source.runTimeTicks! ~/ 10)),
        sizeBytes = source.container?.toLowerCase() == 'strm'
            ? null
            : source.size {

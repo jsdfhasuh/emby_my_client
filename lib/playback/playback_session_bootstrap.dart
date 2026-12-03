@@ -5,6 +5,7 @@ import '../models/emby_models.dart';
 import 'cache/playback_cache_storage.dart';
 import 'emby_stream_resolver.dart';
 import 'external_subtitle_loader.dart';
+import 'multipart_media.dart';
 import 'playback_controller.dart';
 import 'playback_diagnostics_test_overrides.dart';
 import 'playback_engine.dart';
@@ -21,6 +22,7 @@ abstract final class PlaybackSessionBootstrap {
     required PlaybackEngine engine,
     required PlaybackItemSession session,
     required PlaybackSettings settings,
+    PhysicalPlaybackSources? physicalSources,
     PlaybackEngineRecreator? engineRecreator,
     PlaybackEngineDisposalUnconfirmed? onEngineDisposalUnconfirmed,
     PlaybackNativeOperationTimeouts nativeOperationTimeouts =
@@ -38,7 +40,11 @@ abstract final class PlaybackSessionBootstrap {
       diagnostics: PlaybackDiagnostics(trace: trace),
       item: item,
       engine: engine,
-      resolver: EmbyStreamResolver(api, trace: trace),
+      resolver: EmbyStreamResolver(
+        api,
+        trace: trace,
+        physicalSources: physicalSources,
+      ),
       subtitleLoader: ExternalSubtitleLoader(api, trace: trace),
       reporter: PlaybackSessionReporter(api: api, item: item, trace: trace),
       playbackHeaders: api.playbackHeaders,
@@ -73,6 +79,7 @@ abstract final class PlaybackSessionBootstrap {
   static Future<void> configureAndStart({
     required PlaybackController controller,
     required PlaybackSettings settings,
+    double? playbackRate,
     String? mediaSourceId,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
@@ -80,7 +87,7 @@ abstract final class PlaybackSessionBootstrap {
     Duration? resumePosition,
     bool playAfterReady = true,
   }) async {
-    await controller.setPlaybackRate(settings.playbackRate);
+    await controller.setPlaybackRate(playbackRate ?? settings.playbackRate);
     await controller.setAudioDelay(
       Duration(milliseconds: settings.audioDelayMilliseconds),
     );

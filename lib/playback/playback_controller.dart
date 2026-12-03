@@ -471,6 +471,7 @@ class PlaybackController extends ChangeNotifier {
     var forceTranscode = forceTranscodeInitially;
     var retriedWithTranscode = forceTranscodeInitially;
     var fellBackToTranscode = false;
+    final requestedStart = _requestedPosition(resumePosition);
 
     while (_isCurrent(token)) {
       _inputAcceptsPlaybackCommands = false;
@@ -485,6 +486,7 @@ class PlaybackController extends ChangeNotifier {
             await resolver.resolve(
               item,
               mediaSourceId: _selectedMediaSourceId,
+              startTimeTicks: requestedStart.inMicroseconds * 10,
               audioStreamIndex: _selectedAudioStreamIndex,
               subtitleStreamIndex: _desiredSubtitleSelection.streamIndex,
               subtitleDisabled: _desiredSubtitleSelection.isDisabled,
@@ -511,6 +513,7 @@ class PlaybackController extends ChangeNotifier {
           _state.copyWith(
             phase: PlaybackPhase.opening,
             plan: plan,
+            duration: plan.duration ?? Duration.zero,
             desiredSubtitleSelection: _desiredSubtitleSelection,
             subtitleSelectionStatus: SubtitleSelectionStatus.applying,
             appliedSubtitleKind: AppliedSubtitleKind.none,
@@ -598,9 +601,7 @@ class PlaybackController extends ChangeNotifier {
 
         if (resume > Duration.zero) {
           _nativeStartupStep = NativeStartupStep.resumeSeek;
-          final target = plan.duration == null
-              ? _clampToDuration(resume)
-              : resume;
+          final target = _clampToDuration(resume);
           _setState(_state.copyWith(phase: PlaybackPhase.seekingResume));
           final result = await seekAbsolute(target, source: SeekSource.resume);
           switch (result.disposition) {
@@ -1821,6 +1822,7 @@ class PlaybackController extends ChangeNotifier {
             candidate = await resolver.resolve(
               item,
               mediaSourceId: mediaSourceId,
+              startTimeTicks: _state.position.inMicroseconds * 10,
               subtitleDisabled:
                   clearSubtitle ||
                   (subtitlePreferences == null &&
@@ -2035,9 +2037,13 @@ class PlaybackController extends ChangeNotifier {
         if (position > Duration.zero) _markReady();
       }),
       boundEngine.durationStream.listen((duration) {
-        if (!eventIsCurrent()) return;
+        if (!eventIsCurrent() ||
+            duration <= Duration.zero ||
+            _state.phase == PlaybackPhase.resolving) {
+          return;
+        }
         _setState(_state.copyWith(duration: duration));
-        if (duration > Duration.zero) _markReady();
+        _markReady();
       }),
       boundEngine.bufferStream.listen((buffer) {
         if (!eventIsCurrent()) return;
@@ -4363,12 +4369,7 @@ class PlaybackController extends ChangeNotifier {
   }
 
   Duration _resumePositionForPlan(PlaybackPlan plan, Duration? requested) {
-    final candidate =
-        requested ??
-        (item.resumePosition > const Duration(seconds: 10)
-            ? item.resumePosition
-            : Duration.zero);
-    final nonnegative = candidate < Duration.zero ? Duration.zero : candidate;
+    final nonnegative = _requestedPosition(requested);
     final duration = plan.duration;
     if (duration != null &&
         duration > Duration.zero &&
@@ -4376,6 +4377,15 @@ class PlaybackController extends ChangeNotifier {
       return duration;
     }
     return nonnegative;
+  }
+
+  Duration _requestedPosition(Duration? requested) {
+    final candidate =
+        requested ??
+        (item.resumePosition > const Duration(seconds: 10)
+            ? item.resumePosition
+            : Duration.zero);
+    return candidate < Duration.zero ? Duration.zero : candidate;
   }
 
   Duration _clampToDuration(Duration position) {

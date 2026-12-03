@@ -58,6 +58,8 @@ class PlaybackSettingsPatch {
     this.subtitleColor,
     this.subtitleOutlineColor,
     this.subtitlePosition,
+    this.backgroundAudio,
+    this.autoPictureInPicture,
     this.cache,
   });
 
@@ -74,6 +76,8 @@ class PlaybackSettingsPatch {
   final int? subtitleColor;
   final int? subtitleOutlineColor;
   final int? subtitlePosition;
+  final bool? backgroundAudio;
+  final bool? autoPictureInPicture;
   final PlaybackCacheSettings? cache;
 
   PlaybackSettings applyTo(PlaybackSettings current) => current.copyWith(
@@ -90,6 +94,8 @@ class PlaybackSettingsPatch {
     subtitleColor: subtitleColor,
     subtitleOutlineColor: subtitleOutlineColor,
     subtitlePosition: subtitlePosition,
+    backgroundAudio: backgroundAudio,
+    autoPictureInPicture: autoPictureInPicture,
     cache: cache,
   );
 }

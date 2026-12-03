@@ -27,6 +27,7 @@ abstract interface class SearchHistoryStore {
   Future<List<String>> load(ServerScope scope);
 
   Future<void> add(ServerScope scope, String query);
+  Future<void> remove(ServerScope scope, String query);
 
   Future<void> clear(ServerScope scope);
 }
@@ -52,6 +53,17 @@ class SharedPreferencesSearchHistoryStore implements SearchHistoryStore {
 
   @override
   Future<void> clear(ServerScope scope) => _preferences.remove(_key(scope));
+
+  @override
+  Future<void> remove(ServerScope scope, String query) async {
+    final current = await load(scope);
+    await _preferences.setStringList(
+      _key(scope),
+      current
+          .where((term) => term.toLowerCase() != query.toLowerCase())
+          .toList(),
+    );
+  }
 
   List<String> _normalize(Iterable<String> values) {
     final result = <String>[];
@@ -83,5 +95,12 @@ class MemorySearchHistoryStore implements SearchHistoryStore {
   @override
   Future<void> clear(ServerScope scope) async {
     _values.remove(scope);
+  }
+
+  @override
+  Future<void> remove(ServerScope scope, String query) async {
+    _values[scope] = (_values[scope] ?? const [])
+        .where((term) => term.toLowerCase() != query.toLowerCase())
+        .toList();
   }
 }

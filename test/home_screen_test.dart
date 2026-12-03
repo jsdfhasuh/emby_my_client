@@ -145,11 +145,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('home renders base shelves before latest requests complete', (
+  testWidgets('slow and missing Next Up leaves the base shelves usable', (
     tester,
   ) async {
     RequestOptions? pendingOptions;
     RequestInterceptorHandler? pendingHandler;
+    RequestOptions? nextUpOptions;
+    RequestInterceptorHandler? nextUpHandler;
     final api = _api((options, handler) {
       if (options.path.endsWith('/Views')) {
         handler.resolve(_response(options, data: [_views.first]));
@@ -171,6 +173,11 @@ void main() {
         pendingHandler = handler;
         return;
       }
+      if (options.path == '/Shows/NextUp') {
+        nextUpOptions = options;
+        nextUpHandler = handler;
+        return;
+      }
       handler.resolve(_response(options, data: {'Items': const []}));
     });
 
@@ -186,6 +193,9 @@ void main() {
     expect(find.text('继续观看'), findsOneWidget);
     expect(find.text('最新华语剧'), findsNothing);
     expect(pendingHandler, isNotNull);
+    expect(nextUpOptions?.queryParameters['UserId'], _session.userId);
+    expect(nextUpOptions?.queryParameters['Limit'], 20);
+    expect(find.text('接下来观看'), findsNothing);
 
     pendingHandler!.resolve(
       _response(
@@ -195,9 +205,22 @@ void main() {
         },
       ),
     );
+    nextUpHandler!.reject(
+      DioException.badResponse(
+        statusCode: 404,
+        requestOptions: nextUpOptions!,
+        response: Response<dynamic>(
+          requestOptions: nextUpOptions!,
+          statusCode: 404,
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('最新华语剧'), findsOneWidget);
+    expect(find.text('继续观看'), findsOneWidget);
+    expect(find.text('接下来观看'), findsNothing);
+    expect(api.browseState.offline, isFalse);
     expect(tester.takeException(), isNull);
   });
 

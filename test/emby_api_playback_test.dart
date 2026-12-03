@@ -4,11 +4,289 @@ import 'package:dio/dio.dart';
 import 'package:emby_my_client/core/diagnostic_log.dart';
 import 'package:emby_my_client/data/emby_api.dart';
 import 'package:emby_my_client/models/emby_models.dart';
+import 'package:emby_my_client/playback/cache/playback_cache_storage.dart';
+import 'package:emby_my_client/playback/cache/playback_cache_storage_scope.dart';
+import 'package:emby_my_client/playback/multipart_media.dart';
 import 'package:emby_my_client/playback/playback_session_reporter.dart';
+import 'package:emby_my_client/playback/playback_settings_repository.dart';
+import 'package:emby_my_client/playback/playback_settings_scope.dart';
 import 'package:emby_my_client/playback/strm_direct_play_policy.dart';
+import 'package:emby_my_client/ui/media_playback_launcher.dart';
+import 'package:emby_my_client/ui/player_playback_backend.dart';
+import 'package:emby_my_client/ui/player_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/route_playback_engine.dart';
 
 void main() {
+  test(
+    'discovers A/B/C and negotiates only the selected physical file',
+    () async {
+      final fixture = _MultipartFixture();
+      final requests = <RequestOptions>[];
+      var negotiationCount = 0;
+      final api = _api((options, handler) {
+        requests.add(options);
+        final Object data;
+        if (options.path == '/Items/A/PlaybackInfo') {
+          if (++negotiationCount < 3) {
+            handler.reject(_httpError(options, 400));
+            return;
+          }
+          data = {
+            'PlaySessionId': 'segment-session',
+            'MediaSources': [
+              fixture.source('B', grouped: true),
+              fixture.source('A')..remove('ItemId'),
+            ],
+          };
+        } else {
+          data = fixture.response(options.path);
+        }
+        handler.resolve(_response(options, data));
+      });
+      addTearDown(api.dispose);
+
+      final item = EmbyItem.fromJson(fixture.detail('A'));
+      final media = await api.findMultipartMedia(item, hasDetails: true);
+      expect(media.incomplete, isFalse);
+      expect(media.parts.map((file) => file.id), ['A', 'B', 'C']);
+      expect(media.numbered.map((file) => file.id), ['B', 'C']);
+      expect(api.knownMultipart('C')?.root.id, 'A');
+      expect(requests.map((request) => request.path), [
+        '/Videos/A/AdditionalParts',
+        '/Users/user-1/Items/B',
+        '/Videos/B/AdditionalParts',
+      ]);
+      final plan = await api.resolveOnlinePlayback(
+        item,
+        itemSession: Object(),
+        generation: 1,
+        cancelToken: CancelToken(),
+        isCurrent: () => true,
+        physicalSources: media.sourcesFor(item),
+        startTimeTicks: 0,
+      );
+      expect(plan.mediaSourceId, 'source-A');
+      expect(plan.availableMediaSources.map((source) => source.id), [
+        'source-A',
+      ]);
+      expect(plan.duration, const Duration(minutes: 40));
+      expect(plan.uri.path, contains('/Videos/A/'));
+      final negotiation = requests.where(
+        (request) => request.path.endsWith('/PlaybackInfo'),
+      );
+      expect(negotiation, hasLength(3));
+      for (final request in negotiation) {
+        expect((request.data as Map)['StartTimeTicks'], 0);
+        expect((request.data as Map)['MediaSourceId'], 'source-A');
+        expect(request.queryParameters['StartTimeTicks'], 0);
+      }
+    },
+  );
+
+  test(
+    'negotiates a nonzero HLS resume and opens the full file timeline',
+    () async {
+      const ticks = 900000000;
+      final requests = <RequestOptions>[];
+      final api = _api((options, handler) {
+        requests.add(options);
+        handler.resolve(
+          _response(options, {
+            'PlaySessionId': 'resume-session',
+            'MediaSources': [
+              _source(
+                id: 'transcoded-source',
+                transcode: true,
+                transcodingUrl:
+                    '/Videos/A/master.m3u8?startTimeTicks=$ticks&VideoCodec=h264',
+              )..['RunTimeTicks'] = 18000000000,
+            ],
+          }),
+        );
+      });
+      addTearDown(api.dispose);
+
+      final plan = await api.getPlaybackPlan(
+        EmbyItem.fromJson(_MultipartFixture().detail('A')),
+        startTimeTicks: ticks,
+      );
+      final request = requests.single;
+      expect((request.data as Map)['StartTimeTicks'], ticks);
+      expect(request.queryParameters['StartTimeTicks'], ticks);
+      expect(plan.method, PlayMethod.transcode);
+      expect(plan.duration, const Duration(minutes: 30));
+      expect(plan.uri.queryParameters, {
+        'StartTimeTicks': '0',
+        'VideoCodec': 'h264',
+      });
+    },
+  );
+
+  testWidgets(
+    'custom C → A uses physical reports and zero on each EOF transition',
+    (tester) async {
+      final fixture = _MultipartFixture(container: 'webm');
+      final requests = <RequestOptions>[];
+      final engines = <RoutePlaybackEngine>[];
+      final events = <String>[];
+      DiagnosticLog.instance.setTestSink(events.add);
+      addTearDown(() => DiagnosticLog.instance.setTestSink(null));
+      final api = _api((options, handler) {
+        requests.add(options);
+        handler.resolve(_response(options, fixture.response(options.path)));
+      });
+      String progress() =>
+          '${engines.map((engine) => engine.openedUri?.path).toList()} '
+          '${requests.map((request) => request.path).toList()} '
+          '${events.reversed.take(12).toList()}';
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const pipChannel = MethodChannel('emby_my_client/picture_in_picture');
+      for (final channel in [SystemChannels.platform, pipChannel]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      final settings = PlaybackSettingsRepository();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 4));
+        final disposeApi = api.dispose();
+        final disposeSettings = settings.dispose();
+        await tester.pump();
+        await Future.wait([disposeApi, disposeSettings]);
+      });
+      await tester.pumpWidget(
+        PlayerPlaybackBackendScope(
+          create: () {
+            final engine = RoutePlaybackEngine();
+            engines.add(engine);
+            return PlayerPlaybackBackend(
+              engine: engine,
+              buildVideo: (_) => const ColoredBox(color: Colors.black),
+            );
+          },
+          child: PlaybackSettingsRepositoryScope(
+            repository: settings,
+            child: PlaybackCacheStorageScope(
+              storage: PlatformPlaybackCacheStorage(),
+              child: MaterialApp(
+                home: Scaffold(
+                  body: Builder(
+                    builder: (context) => FilledButton(
+                      child: const Text('打开样片'),
+                      onPressed: () => openMediaPlayback(
+                        context,
+                        api: api,
+                        item: EmbyItem.fromJson(fixture.detail('A')),
+                        hasDetails: true,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开样片'));
+      await tester.pumpAndSettle();
+      expect(find.text('从第 1 段播放'), findsOneWidget);
+      await tester.tap(find.text('编辑队列'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('edit-B')),
+          matching: find.byType(Checkbox),
+        ),
+      );
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey('edit-C')),
+            matching: find.byTooltip('上移'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('使用这个队列'));
+      await tester.pumpAndSettle();
+      expect(engines, isEmpty);
+      expect(find.text(MultipartMode.custom.label), findsOneWidget);
+      await tester.tap(find.text('从第 1 段播放'));
+      await _settleFixture(
+        tester,
+        () => engines.isNotEmpty && engines.first.openedUri != null,
+        describe: progress,
+      );
+      expect(engines.first.openedUri!.path, contains('/Videos/C/'));
+      await _settleFixture(
+        tester,
+        () => requests.any((request) => request.path == '/Sessions/Playing'),
+      );
+      engines.first.positions.add(const Duration(minutes: 10));
+      engines.first.completion.add(true);
+      engines.first.completion.add(true);
+      await _settleFixture(
+        tester,
+        () => engines.length == 2 && engines.last.openedUri != null,
+        describe: progress,
+      );
+      expect(engines.last.openedUri!.path, contains('/Videos/A/'));
+      await _settleFixture(
+        tester,
+        () =>
+            requests
+                .where((request) => request.path == '/Sessions/Playing')
+                .length ==
+            2,
+      );
+      engines.last.positions.add(const Duration(minutes: 10));
+      engines.last.completion.add(true);
+      await _settleFixture(
+        tester,
+        () => find.byType(PlayerScreen).evaluate().isEmpty,
+        describe: progress,
+      );
+      final negotiation = requests.where(
+        (request) => request.path.endsWith('/PlaybackInfo'),
+      );
+      expect(negotiation.map((request) => request.path), [
+        '/Items/C/PlaybackInfo',
+        '/Items/A/PlaybackInfo',
+      ]);
+      expect(
+        negotiation.map((request) => request.queryParameters['StartTimeTicks']),
+        [0, 0],
+      );
+      Iterable<List<dynamic>> reports(String path) =>
+          requests.where((request) => request.path == path).map((request) {
+            final data = request.data as Map;
+            return [
+              data['ItemId'],
+              data['MediaSourceId'],
+              data['PositionTicks'],
+            ];
+          });
+      expect(reports('/Sessions/Playing'), [
+        ['C', 'source-C', 0],
+        ['A', 'source-A', 0],
+      ]);
+      expect(reports('/Sessions/Playing/Stopped'), [
+        ['C', 'source-C', 6000000000],
+        ['A', 'source-A', 6000000000],
+      ]);
+      expect(engines.map((engine) => engine.disposals), [1, 1]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   group('PlaybackInfo compatibility', () {
     test('uses the full payload when the first request succeeds', () async {
       final requests = <RequestOptions>[];
@@ -1034,6 +1312,80 @@ EmbyApi _api(
   final dio = Dio();
   dio.interceptors.add(InterceptorsWrapper(onRequest: onRequest));
   return EmbyApi(_session, dio: dio, onSessionExpired: onSessionExpired);
+}
+
+Future<void> _settleFixture(
+  WidgetTester tester,
+  bool Function() condition, {
+  String Function()? describe,
+}) async {
+  for (var i = 0; i < 150; i++) {
+    await tester.pump(const Duration(milliseconds: 30));
+    if (condition()) return;
+    if (i % 5 == 0) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+  }
+  fail(
+    'Playback route did not reach the expected state. ${describe?.call() ?? ''}',
+  );
+}
+
+class _MultipartFixture {
+  _MultipartFixture({this.container = 'mp4'});
+  final String container;
+  static const _suffix = {'A': '', 'B': '-part1', 'C': '-part2'};
+  Map<String, dynamic> detail(String id) => {
+    'Id': id,
+    'Name': 'Fixture',
+    'Type': 'Movie',
+    'Path': '/fixture/Movie${_suffix[id]}.mp4',
+    'PartCount': id == 'C' ? 1 : 2,
+    'RunTimeTicks': id == 'A' ? 72000000000 : 24000000000,
+    'UserData': {'PlaybackPositionTicks': 150000000},
+    'MediaSources': [
+      if (id == 'A') source('B', grouped: true),
+      if (id == 'B') source('A', grouped: true),
+      source(id),
+    ],
+  };
+  Map<String, dynamic> source(String id, {bool grouped = false}) => {
+    'Id': 'source-$id',
+    'ItemId': id,
+    'Type': grouped ? 'Grouping' : 'Default',
+    'Path': '/fixture/Movie${_suffix[id]}.mp4',
+    'Protocol': 'File',
+    'Container': container,
+    'SupportsDirectPlay': id != 'A',
+    'SupportsDirectStream': true,
+    'DirectStreamUrl': '/Videos/$id/stream.$container',
+    'RunTimeTicks': 24000000000,
+  };
+
+  Object response(String path) {
+    final id = RegExp(r'/Items/([ABC])(?:/|$)').firstMatch(path)?.group(1);
+    if (id != null) {
+      final item = detail(id);
+      return path.endsWith('/PlaybackInfo')
+          ? {
+              'PlaySessionId': 'session-$id',
+              'MediaSources': item['MediaSources'],
+            }
+          : item;
+    }
+    if (path == '/Videos/B/AdditionalParts') {
+      return {
+        'Items': [detail('C'), detail('C')],
+      };
+    }
+    if (path.endsWith('/AdditionalParts') || path.startsWith('/Users/')) {
+      return {'Items': []};
+    }
+    if (path.startsWith('/Sessions/')) return const {};
+    throw StateError('Unexpected fixture route: $path');
+  }
 }
 
 Response<dynamic> _response(RequestOptions options, dynamic data) =>

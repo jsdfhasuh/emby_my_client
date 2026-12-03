@@ -23,6 +23,7 @@ import '../../photos/photo_viewer_controller.dart';
 import '../../photos/photo_viewed_controller.dart';
 import '../../photos/photo_sequence_source.dart';
 import 'inline_video_page.dart';
+import '../media_playback_launcher.dart';
 import 'zoomable_photo_page.dart';
 
 class PhotoViewerScreen extends StatefulWidget {
@@ -61,6 +62,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   late PageController _pageController;
   bool _initialized = false;
   bool _openingLocalVideo = false;
+  bool _openingOnlineVideo = false;
+  bool _inlineMuted = false;
   late bool _serverPlaybackBlocked;
   bool _currentPageZoomed = false;
   bool _seekInteractionActive = false;
@@ -343,7 +346,10 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
     if (_controller.mediaItems.isEmpty) return Future<void>.value();
     final item = _controller.mediaItems[_controller.currentIndex];
     if (item.isPlayable && !_isServerPlaybackBlocked && !_openingLocalVideo) {
-      return _ensureInlineCoordinator().activate(item);
+      final coordinator = _ensureInlineCoordinator();
+      return coordinator.activate(item).then((_) {
+        if (_inlineMuted) return coordinator.setMuted(true);
+      });
     }
     return _inlineCoordinator?.deactivate() ?? Future<void>.value();
   }
@@ -429,6 +435,61 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
         unawaited(_syncCurrentPlayback());
       }
     }
+  }
+
+  Future<void> _openFullscreenVideo(EmbyItem item) async {
+    if (_openingOnlineVideo || _openingLocalVideo || _closing) return;
+    _openingOnlineVideo = true;
+    final inline = _inlineCoordinator;
+    final position = inline?.state.itemId == item.id
+        ? inline?.state.position
+        : null;
+    try {
+      await openMediaPlayback(
+        context,
+        api: widget.api,
+        item: item,
+        start: position,
+        beforeOpen: () async {
+          if (!mounted ||
+              _closing ||
+              _controller.mediaItems[_controller.currentIndex].id != item.id) {
+            throw const EmbyApiException('当前视频已切换');
+          }
+          setState(() => _openingLocalVideo = true);
+          await inline?.deactivate();
+        },
+      );
+    } on EmbyApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } finally {
+      _openingOnlineVideo = false;
+      if (_openingLocalVideo && mounted && !_closing) {
+        setState(() => _openingLocalVideo = false);
+        unawaited(
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+        );
+        await _syncCurrentPlayback();
+      }
+    }
+  }
+
+  void _toggleInlineMute() {
+    setState(() => _inlineMuted = !_inlineMuted);
+    unawaited(_inlineCoordinator?.setMuted(_inlineMuted) ?? Future.value());
+  }
+
+  String? _partLabel(EmbyItem item) {
+    final count = widget.api.confirmedPartCount(item.id);
+    return count != null && count > 1
+        ? '$count Part'
+        : item.hasAdditionalParts
+        ? '多段'
+        : null;
   }
 
   Future<void> _closeViewer() {
@@ -559,6 +620,10 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
                               onRetry: _retryInline,
                               onSeekInteractionChanged:
                                   _setSeekInteractionActive,
+                              onFullscreen: () => _openFullscreenVideo(item),
+                              onMute: _toggleInlineMute,
+                              muted: _inlineMuted,
+                              partLabel: _partLabel(item),
                             );
                           }
                           return ZoomablePhotoPage(

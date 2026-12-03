@@ -214,13 +214,14 @@ class DownloadRepository implements DownloadStore {
       (database) => database.query(
         'offline_progress',
         where: includeDeferred
-            ? 'server_id = ? AND user_id = ? AND sync_status != ?'
-            : 'server_id = ? AND user_id = ? AND sync_status != ? '
+            ? 'server_id = ? AND user_id = ? AND sync_status NOT IN (?, ?)'
+            : 'server_id = ? AND user_id = ? AND sync_status NOT IN (?, ?) '
                   'AND (retry_after_ms IS NULL OR retry_after_ms <= ?)',
         whereArgs: [
           scope.serverId,
           scope.userId,
           'synced',
+          'local',
           if (!includeDeferred) now.millisecondsSinceEpoch,
         ],
         orderBy: 'updated_at_ms ASC',

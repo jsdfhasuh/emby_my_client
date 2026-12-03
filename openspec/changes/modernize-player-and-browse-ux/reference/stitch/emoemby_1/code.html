@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/><meta content="web_blank" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&family=JetBrains+Mono:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"tertiary-container":"#da972f","surface-bright":"#37393c","surface-container-low":"#191c1e","primary":"#78dd67","on-primary-fixed":"#002201","surface-dim":"#111416","outline-variant":"#3f4a3b","on-tertiary-fixed":"#291800","surface-tint":"#78dd67","surface-container":"#1d2022","secondary":"#89d4cd","surface-variant":"#323537","tertiary":"#ffb954","outline":"#899482","surface-container-highest":"#323537","on-primary-fixed-variant":"#005303","tertiary-fixed-dim":"#ffb954","background":"#111416","error":"#ffb4ab","on-tertiary":"#452b00","error-container":"#93000a","on-secondary-fixed-variant":"#00504b","on-primary":"#003a01","surface-container-high":"#272a2c","primary-fixed":"#93fa80","primary-container":"#55b948","secondary-fixed":"#a4f0e9","inverse-surface":"#e1e2e5","on-background":"#e1e2e5","tertiary-fixed":"#ffddb4","on-error":"#690005","on-secondary-fixed":"#00201e","on-tertiary-container":"#533400","on-surface":"#e1e2e5","inverse-primary":"#006e06","secondary-container":"#01625d","on-secondary":"#003734","primary-fixed-dim":"#78dd67","on-primary-container":"#004502","on-error-container":"#ffdad6","on-secondary-container":"#8fdbd4","surface-container-lowest":"#0c0f11","on-surface-variant":"#becab7","inverse-on-surface":"#2e3133","secondary-fixed-dim":"#89d4cd","on-tertiary-fixed-variant":"#633f00","surface":"#111416"},"borderRadius":{"DEFAULT":"0.25rem","lg":"0.5rem","xl":"0.75rem","full":"9999px"},"spacing":{"space-lg":"1.5rem","margin":"2.5rem","space-xl":"2.25rem","space-md":"1rem","gutter-mobile":"0.75rem","space-xs":"0.25rem","gutter":"1rem","margin-mobile":"1.25rem","space-sm":"0.5rem"},"fontFamily":{"headline-lg-mobile":["Inter"],"title-md":["Inter"],"label-mono-md":["JetBrains Mono"],"label-mono-lg":["JetBrains Mono"],"headline-md":["Inter"],"body-md":["Inter"],"label-mono-sm":["JetBrains Mono"],"title-lg":["Inter"],"headline-lg":["Inter"],"body-lg":["Inter"]},"fontSize":{"headline-lg-mobile":["24px",{"lineHeight":"32px","fontWeight":"600"}],"title-md":["15px",{"lineHeight":"20px","fontWeight":"500"}],"label-mono-md":["12px",{"lineHeight":"16px","fontWeight":"400"}],"label-mono-lg":["14px",{"lineHeight":"18px","fontWeight":"500"}],"headline-md":["22px",{"lineHeight":"28px","fontWeight":"500"}],"body-md":["13px",{"lineHeight":"18px","fontWeight":"400"}],"label-mono-sm":["10px",{"lineHeight":"14px","fontWeight":"400"}],"title-lg":["18px",{"lineHeight":"24px","fontWeight":"600"}],"headline-lg":["32px",{"lineHeight":"40px","fontWeight":"600"}],"body-lg":["15px",{"lineHeight":"22px","fontWeight":"400"}]}}}}</script></head><body class="bg-surface-container-lowest text-on-surface font-body-md text-body-md select-none overflow-hidden m-0 p-0"><main class="w-full h-screen relative bg-surface-container-lowest overflow-hidden"><div class="flex flex-col w-full relative h-screen w-screen overflow-hidden select-none bg-surface-container-lowest font-body-md text-on-surface">
+<!-- Layer 0: Raw 16:9 Video Canvas -->
+<div class="absolute inset-0 w-full h-full pointer-events-none overflow-hidden flex items-center justify-center bg-surface-container-lowest">
+<img alt="Cinematic frame" class="absolute inset-0 w-full h-full object-cover object-center select-none pointer-events-none" src="https://lh3.googleusercontent.com/aida-public/AB6AXuC75EIASAXOYrgFT-OSj2QFcfX4oecDR33IQYOUc1mVy086DGCFI0fB6yqGTy8RlDFnePuFo0tUXPHctsTPH72PuFlevO2J2yVtzVFVJUDr9mT_EV9dnfBn__89BZWMmG5J57gP99uiaVHZNzTYNUaB3v6PDtjOlXE0fobXlq74MKIcjWwemkDnNS-c4DPnbdwN8TtSlowtRMHyZHEpGf729Ifwhf3sXhh2Gf7PvIHzfdO6LovA6e6ZaRvp4s1DEg"/>
+</div>
+<!-- Layer 1: Directional Linear Gradient Scrims (strictly top 18% & bottom 26%, center ~60% clear) -->
+<div class="absolute top-0 inset-x-0 h-[18%] pointer-events-none z-10 bg-gradient-to-b from-[#0D1012]/85 via-[#0D1012]/40 to-transparent"></div>
+<div class="absolute bottom-0 inset-x-0 h-[26%] pointer-events-none z-10 bg-gradient-to-t from-[#0D1012]/92 via-[#0D1012]/50 to-transparent"></div>
+<!-- Layer 2: Top HUD Bar -->
+<header class="relative z-20 w-full px-6 pt-5 flex items-start justify-between">
+<!-- Left Section: Back button & Title Metadata -->
+<div class="flex items-center gap-3">
+<button class="w-[38px] h-[38px] rounded-full bg-surface-container/80 hover:bg-surface-bright/80 active:scale-95 transition-all backdrop-blur-md flex items-center justify-center shadow-lg text-on-surface">
+<span class="material-symbols-outlined text-[20px]">arrow_back</span>
+</button>
+<div class="flex items-center gap-2.5">
+<h1 class="text-on-surface font-title-lg text-title-lg tracking-wide drop-shadow-md">星际穿越 (2014)</h1>
+<span class="px-2.5 py-0.5 rounded-full font-label-mono-sm text-label-mono-sm text-secondary bg-surface-container-high/80 backdrop-blur-sm">
+          剧集/分段上下文 · Part 2/3
+        </span>
+</div>
+</div>
+<!-- Center-Right Section: Transcode Pill & Floating Popover -->
+<div class="relative flex flex-col items-end">
+<!-- Clickable Transcode Pill -->
+<button class="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container/90 hover:bg-surface-bright/90 text-tertiary font-label-mono-sm text-label-mono-sm shadow-xl backdrop-blur-md cursor-pointer transition-all active:scale-95" id="transcode-toggle">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+<span>转码 · 20 Mbps</span>
+<span class="material-symbols-outlined text-[13px] leading-none">expand_more</span>
+</button>
+<!-- Transcode Details Popover -->
+<div class="absolute top-10 right-0 z-30 w-[315px] bg-surface-container-high/95 backdrop-blur-xl rounded-xl p-3.5 shadow-2xl space-y-2 mt-1 transition-all duration-200" id="transcode-popover">
+<div class="flex items-center justify-between pb-1.5 font-title-md text-title-md text-on-surface">
+<span>转码详情 (Transcode Info)</span>
+<span class="font-label-mono-sm text-[10px] px-1.5 py-0.5 rounded bg-tertiary-container/30 text-tertiary">实时处理</span>
+</div>
+<div class="flex items-start gap-1.5 font-body-md text-body-md">
+<span class="text-on-surface-variant shrink-0">播放方式：</span>
+<span class="text-on-surface font-medium">服务端实时转码 (HLS)</span>
+</div>
+<div class="flex items-start gap-1.5 font-body-md text-body-md">
+<span class="text-on-surface-variant shrink-0">转码原因：</span>
+<span class="text-tertiary font-medium leading-relaxed">TrueHD 7.1 音频不支持直通 · 码率超过 20 Mbps 上限</span>
+</div>
+<div class="flex items-start gap-1.5 font-body-md text-body-md">
+<span class="text-on-surface-variant shrink-0">流编码：</span>
+<span class="text-on-surface font-label-mono-sm text-[11px]">HEVC → H.264 1080p | AAC 2.0</span>
+</div>
+</div>
+</div>
+<!-- Right Section: System clock, Finish Estimate & Utility Controls -->
+<div class="flex items-center gap-3">
+<div class="font-label-mono-md text-label-mono-md text-on-surface-variant flex items-center gap-1.5 mr-1 drop-shadow">
+<span class="text-on-surface">15:04</span>
+<span class="opacity-40">·</span>
+<span>预计 15:35 结束</span>
+</div>
+<div class="flex items-center gap-1.5">
+<button class="w-[36px] h-[36px] rounded-full bg-surface-container/80 hover:bg-surface-bright/80 active:scale-95 transition backdrop-blur-md flex items-center justify-center text-on-surface shadow-md" title="画中画">
+<span class="material-symbols-outlined text-[18px]">picture_in_picture_alt</span>
+</button>
+<button class="w-[36px] h-[36px] rounded-full bg-surface-container/80 hover:bg-surface-bright/80 active:scale-95 transition backdrop-blur-md flex items-center justify-center text-on-surface shadow-md" title="方向锁定">
+<span class="material-symbols-outlined text-[18px]">screen_rotation</span>
+</button>
+<button class="w-[36px] h-[36px] rounded-full bg-surface-container/80 hover:bg-surface-bright/80 active:scale-95 transition backdrop-blur-md flex items-center justify-center text-on-surface shadow-md" title="界面锁定">
+<span class="material-symbols-outlined text-[18px]">lock_open</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Layer 2: Center Transport & Dialogue Layer -->
+<div class="absolute inset-0 z-10 flex flex-col items-center justify-center pointer-events-none">
+<!-- Primary Transport Group -->
+<div class="pointer-events-auto flex items-center justify-center gap-6 drop-shadow-2xl">
+<!-- Previous Chapter -->
+<button class="w-[44px] h-[44px] rounded-full bg-surface-container/70 hover:bg-surface-bright/80 active:scale-90 transition backdrop-blur-md flex items-center justify-center text-on-surface shadow-lg">
+<span class="material-symbols-outlined text-[22px]">skip_previous</span>
+</button>
+<!-- Rewind 10s -->
+<button class="w-[48px] h-[48px] rounded-full bg-surface-container/70 hover:bg-surface-bright/80 active:scale-90 transition backdrop-blur-md flex items-center justify-center text-on-surface shadow-lg group">
+<span class="material-symbols-outlined text-[24px]">replay_10</span>
+</button>
+<!-- Central Play/Pause Trigger -->
+<button class="w-[58px] h-[58px] rounded-full bg-primary-container text-on-primary font-bold shadow-lg shadow-primary/25 flex items-center justify-center active:scale-95 transition-transform" id="main-play-btn">
+<span class="material-symbols-outlined text-[32px]" style="font-variation-settings: 'FILL' 1;">pause</span>
+</button>
+<!-- Fast-Forward 10s -->
+<button class="w-[48px] h-[48px] rounded-full bg-surface-container/70 hover:bg-surface-bright/80 active:scale-90 transition backdrop-blur-md flex items-center justify-center text-on-surface shadow-lg group">
+<span class="material-symbols-outlined text-[24px]">forward_10</span>
+</button>
+<!-- Next Chapter -->
+<button class="w-[44px] h-[44px] rounded-full bg-surface-container/70 hover:bg-surface-bright/80 active:scale-90 transition backdrop-blur-md flex items-center justify-center text-on-surface shadow-lg">
+<span class="material-symbols-outlined text-[22px]">skip_next</span>
+</button>
+</div>
+<!-- Active Subtitle Row -->
+<div class="absolute bottom-28 w-full text-center px-6 pointer-events-none select-none">
+<p class="font-headline-md text-headline-md text-on-surface font-medium tracking-wider" style="text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 3px 8px rgba(0,0,0,0.9);">
+        不要温和地走进那个良夜
+      </p>
+</div>
+</div>
+<!-- Floating Quick Skip Intro Button (positioned dynamically above right scrubber) -->
+<div class="absolute bottom-[108px] right-6 z-20 pointer-events-auto">
+<button class="bg-surface-container-high/90 hover:bg-surface-bright active:scale-95 backdrop-blur-md px-3.5 py-1.5 rounded-full font-label-mono-sm text-label-mono-sm font-semibold text-on-surface transition flex items-center gap-1.5 shadow-xl">
+<span class="material-symbols-outlined text-[15px] text-primary">fast_forward</span>
+<span>跳过片头</span>
+</button>
+</div>
+<!-- Layer 2: Bottom HUD Timeline & Action Pills -->
+<footer class="absolute bottom-0 inset-x-0 z-20 px-6 pb-5 pt-2 flex flex-col gap-3">
+<!-- Timecode Row & Multi-layer Scrubber -->
+<div class="flex flex-col gap-1.5 w-full">
+<div class="flex items-center justify-between font-label-mono-md text-label-mono-md">
+<span class="font-semibold text-on-surface tracking-wider">00:18:24</span>
+<span class="text-on-surface-variant hover:text-on-surface cursor-pointer select-none tracking-wider transition-colors">
+          -00:13:23 / 00:31:47
+        </span>
+</div>
+<!-- Scrubber Track Component -->
+<div class="relative w-full h-[6px] hover:h-[8px] rounded-full bg-surface-container-highest cursor-pointer transition-all duration-150 flex items-center">
+<!-- Intro Marker Segment (0:00 to ~5%) -->
+<div class="absolute left-0 top-0 bottom-0 w-[5%] bg-secondary/40 rounded-l-full pointer-events-none"></div>
+<!-- Buffer / Disk Read-Ahead Cache Track (58% to 82%) -->
+<div class="absolute top-0 bottom-0 left-0 w-[82%] bg-tertiary/45 rounded-full pointer-events-none"></div>
+<!-- Played Timeline Track (0% to 58%) -->
+<div class="absolute top-0 bottom-0 left-0 w-[58%] bg-primary rounded-full pointer-events-none"></div>
+<!-- Scrubbing Thumb -->
+<div class="absolute left-[58%] -translate-x-1/2 w-4 h-4 rounded-full bg-on-surface shadow-[0_0_12px_#78dd67] flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-110 transition-transform">
+<div class="w-2 h-2 rounded-full bg-primary"></div>
+</div>
+<!-- Chapter Tick Marks -->
+<div class="absolute left-[13%] top-1/2 -translate-y-1/2 w-[2px] h-[10px] bg-white/40 pointer-events-none rounded-full" title="Chapter 1 (04:15)"></div>
+<div class="absolute left-[36%] top-1/2 -translate-y-1/2 w-[2px] h-[10px] bg-white/40 pointer-events-none rounded-full" title="Chapter 2 (11:40)"></div>
+<div class="absolute left-[56%] top-1/2 -translate-y-1/2 w-[2px] h-[10px] bg-white/40 pointer-events-none rounded-full" title="Chapter 3 (17:50)"></div>
+<div class="absolute left-[78%] top-1/2 -translate-y-1/2 w-[2px] h-[10px] bg-white/40 pointer-events-none rounded-full" title="Chapter 4 (25:00)"></div>
+</div>
+</div>
+<!-- Quick Settings & Stream Selection Drawer Pills -->
+<div class="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+<!-- Pill 1: Active Segment Context -->
+<button class="shrink-0 px-3 py-1.5 rounded-full bg-primary/20 text-primary font-label-mono-sm text-label-mono-sm flex items-center gap-1 active:scale-95 transition backdrop-blur-md">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>播放选项 · Part 2/3</span>
+</button>
+<!-- Pill 2: Chapters / Episodes Queue -->
+<button class="shrink-0 px-3 py-1.5 rounded-full bg-surface-container/80 hover:bg-surface-bright/80 text-on-surface font-label-mono-sm text-label-mono-sm flex items-center gap-1 active:scale-95 transition backdrop-blur-md">
+<span class="material-symbols-outlined text-[14px]">format_list_bulleted</span>
+<span>选集 / 队列</span>
+</button>
+<!-- Pill 3: Active Speed Accent -->
+<button class="shrink-0 px-3 py-1.5 rounded-full bg-tertiary-container/30 text-tertiary font-label-mono-sm text-label-mono-sm font-semibold flex items-center gap-1 active:scale-95 transition backdrop-blur-md">
+<span class="material-symbols-outlined text-[14px]">speed</span>
+<span>倍速 1.5× (本片)</span>
+</button>
+<!-- Pill 4: Subtitles Track -->
+<button class="shrink-0 px-3 py-1.5 rounded-full bg-surface-container/80 hover:bg-surface-bright/80 text-on-surface font-label-mono-sm text-label-mono-sm flex items-center gap-1 active:scale-95 transition backdrop-blur-md">
+<span class="material-symbols-outlined text-[14px]">subtitles</span>
+<span>字幕 · 简中 ASS</span>
+</button>
+<!-- Pill 5: Audio Stream Track -->
+<button class="shrink-0 px-3 py-1.5 rounded-full bg-surface-container/80 hover:bg-surface-bright/80 text-on-surface font-label-mono-sm text-label-mono-sm flex items-center gap-1 active:scale-95 transition backdrop-blur-md">
+<span class="material-symbols-outlined text-[14px]">graphic_eq</span>
+<span>音轨 · 国语/原声</span>
+</button>
+<!-- Pill 6: Aspect Ratio -->
+<button class="shrink-0 px-3 py-1.5 rounded-full bg-surface-container/80 hover:bg-surface-bright/80 text-on-surface font-label-mono-sm text-label-mono-sm flex items-center gap-1 active:scale-95 transition backdrop-blur-md">
+<span class="material-symbols-outlined text-[14px]">aspect_ratio</span>
+<span>比例 · 适应</span>
+</button>
+<!-- Pill 7: More Settings -->
+<button class="shrink-0 px-3 py-1.5 rounded-full bg-surface-container/80 hover:bg-surface-bright/80 text-on-surface font-label-mono-sm text-label-mono-sm flex items-center gap-1 active:scale-95 transition backdrop-blur-md">
+<span class="material-symbols-outlined text-[14px]">more_horiz</span>
+<span>更多</span>
+</button>
+</div>
+</footer>
+<script>
+    const transcodeToggle = document.getElementById('transcode-toggle');
+    const transcodePopover = document.getElementById('transcode-popover');
+    const mainPlayBtn = document.getElementById('main-play-btn');
+    let isPlaying = true;
+
+    transcodeToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      transcodePopover.classList.toggle('hidden');
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!transcodePopover.contains(e.target) && !transcodeToggle.contains(e.target)) {
+        transcodePopover.classList.add('hidden');
+      }
+    });
+
+    mainPlayBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      const icon = mainPlayBtn.querySelector('.material-symbols-outlined');
+      icon.textContent = isPlaying ? 'pause' : 'play_arrow';
+    });
+  </script>
+</div></main></body></html>

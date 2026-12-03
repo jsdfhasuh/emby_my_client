@@ -6,6 +6,7 @@ import '../data/emby_api.dart';
 import '../downloads/download_models.dart';
 import '../downloads/download_repository.dart';
 import '../models/emby_models.dart';
+import '../playback/multipart_media.dart';
 
 class OfflineProgressSyncResult {
   const OfflineProgressSyncResult({
@@ -66,9 +67,9 @@ class OfflineProgressSync {
       for (final item in await _store.listOfflineItems(scope))
         item.itemId: item,
     };
-    late final Map<String, EmbyUserData> serverUserData;
+    late final Map<String, EmbyItem> serverItems;
     try {
-      serverUserData = await api.getUserDataForItems(
+      serverItems = await api.getOfflineSyncItems(
         pending.map((record) => record.itemId),
       );
     } catch (error, stackTrace) {
@@ -119,8 +120,37 @@ class OfflineProgressSync {
         continue;
       }
       try {
-        final server = serverUserData[record.itemId];
-        if (server?.isPlayed == true) {
+        final serverItem = serverItems[record.itemId];
+        final known = api.knownMultipart(record.itemId);
+        if (serverItem == null ||
+            known?.isMultipart == true ||
+            hasMultipartDiscoveryHint(serverItem) ||
+            (serverItem.mediaSources.isNotEmpty &&
+                !serverItem.mediaSources.any(
+                  (source) => source.id == media.mediaSourceId,
+                ))) {
+          if (serverItem != null) {
+            final verified = await api.findMultipartMedia(
+              serverItem,
+              refresh: true,
+            );
+            if (verified.retryable) {
+              throw const MultipartLookupUnavailable(retryable: true);
+            }
+          }
+          // Part/version timelines without server evidence stay on the downloaded file.
+          if (await _saveIfUnchanged(
+            syncing,
+            record.copyWith(syncStatus: 'local', clearRetryAfter: true),
+          )) {
+            synced++;
+          } else {
+            superseded++;
+          }
+          continue;
+        }
+        final server = serverItem.userData;
+        if (server.isPlayed) {
           final adopted = record.copyWith(
             positionTicks: 0,
             played: true,
@@ -134,7 +164,7 @@ class OfflineProgressSync {
           }
           continue;
         }
-        final serverPosition = server?.playbackPositionTicks ?? 0;
+        final serverPosition = server.playbackPositionTicks;
         if (!record.played && serverPosition > record.positionTicks) {
           final adopted = record.copyWith(
             positionTicks: serverPosition,

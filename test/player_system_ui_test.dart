@@ -1,10 +1,121 @@
 import 'package:emby_my_client/platform/platform_capabilities.dart';
 import 'package:emby_my_client/core/player_diagnostics.dart';
+import 'package:emby_my_client/playback/sleep_timer_controller.dart';
+import 'package:emby_my_client/playback/video_viewport_transform.dart';
 import 'package:emby_my_client/ui/player_system_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('zoom clamps against the video inside the letterboxed viewport', () {
+    const view = Size(600, 300);
+    const video = Size(300, 300);
+    const center = Offset(300, 150);
+    const drag = Offset(500, 400);
+    final transform = VideoViewportTransformController();
+
+    transform.update(
+      viewport: view,
+      video: video,
+      focal: center + drag,
+      delta: drag,
+      nextScale: 1.5,
+    );
+    expect(transform.offset, const Offset(0, 75));
+
+    transform.update(
+      viewport: view,
+      video: video,
+      focal: center + drag,
+      delta: drag,
+      nextScale: 3.5,
+    );
+    expect(transform.scale, 3);
+    expect(transform.offset, const Offset(150, 300));
+    final visible = transform.visibleBounds(view, video);
+    expect(visible.left, closeTo(0, .001));
+    expect(visible.top, closeTo(0, .001));
+    expect(visible.width, closeTo(2 / 3, .001));
+    expect(visible.height, closeTo(1 / 3, .001));
+
+    transform.reset();
+    expect(
+      transform.visibleBounds(view, video),
+      const Rect.fromLTWH(0, 0, 1, 1),
+    );
+    expect(transform.isZoomed, isFalse);
+  });
+
+  test('zoom, pinch and edge gestures keep the expected targets', () {
+    const viewport = Size(300, 200);
+    expect(
+      PlayerGestureArbiter.accepts(const Offset(23, 60), viewport),
+      isFalse,
+    );
+    expect(
+      PlayerGestureArbiter.accepts(const Offset(100, 31), viewport),
+      isFalse,
+    );
+    expect(
+      PlayerGestureArbiter.accepts(const Offset(100, 173), viewport),
+      isFalse,
+    );
+    expect(
+      PlayerGestureArbiter.accepts(const Offset(100, 90), viewport),
+      isTrue,
+    );
+    for (final (zoomed, pinching, expected) in [
+      (false, false, PlayerDragMode.seek),
+      (true, false, PlayerDragMode.viewport),
+      (false, true, PlayerDragMode.viewport),
+    ]) {
+      expect(
+        PlayerGestureArbiter.choose(
+          delta: const Offset(80, 0),
+          zoomed: zoomed,
+          pinching: pinching,
+        ),
+        expected,
+      );
+    }
+  });
+
+  testWidgets('timed sleep keeps the original deadline until expiry', (
+    tester,
+  ) async {
+    final start = DateTime.utc(2026, 1, 1, 20);
+    var now = start;
+    var pauses = 0;
+    final sleep = SleepTimerController(() => pauses++, now: () => now);
+    addTearDown(sleep.dispose);
+    for (final minutes in [15, 30, 60]) {
+      now = start;
+      final duration = Duration(minutes: minutes);
+      sleep.set(duration: duration);
+      final deadline = start.add(duration);
+      expect(sleep.deadline, deadline);
+      now = deadline.subtract(const Duration(seconds: 1));
+      expect(sleep.checkDeadline(), isFalse);
+      expect(sleep.deadline, deadline);
+      final before = pauses;
+      now = deadline;
+      if (minutes == 15) {
+        await tester.pump(duration);
+      } else {
+        expect(sleep.checkDeadline(), isTrue);
+      }
+      expect(pauses, before + 1);
+      expect(sleep.deadline, isNull);
+      expect(sleep.checkDeadline(), isFalse);
+    }
+    sleep.set(duration: const Duration(minutes: 15));
+    sleep.set(atEnd: true);
+    expect(sleep.stopAtEnd, isTrue);
+    expect(sleep.deadline, isNull);
+    await tester.pump(const Duration(minutes: 16));
+    expect(pauses, 3);
+  });
+
   test('iPad playback enters immersive landscape in order', () async {
     final chrome = _FakePlayerSystemChrome();
     final controller = DefaultPlayerSystemUiController(

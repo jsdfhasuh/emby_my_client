@@ -12,11 +12,15 @@ class LibraryMixedEntryCard extends StatelessWidget {
     required this.item,
     required this.imageRequest,
     required this.onTap,
+    this.onLongPress,
+    this.confirmedPartCount,
   });
 
   final EmbyItem item;
   final EmbyImageRequest? imageRequest;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final int? confirmedPartCount;
 
   IconData get icon => switch (item.type) {
     'Folder' || 'CollectionFolder' => Icons.folder_outlined,
@@ -58,6 +62,7 @@ class LibraryMixedEntryCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -93,6 +98,11 @@ class LibraryMixedEntryCard extends StatelessWidget {
               LibraryWatchStatusOverlay(
                 status: status,
                 isFavorite: item.userData.isFavorite,
+              ),
+              MediaCardMarkers(
+                item: item,
+                confirmedPartCount: confirmedPartCount,
+                bottomInset: 60,
               ),
               LibraryEntryCardCaption(
                 title: item.name,

@@ -14,12 +14,13 @@ import 'playback_diagnostics_test_overrides.dart';
 import 'playback_engine.dart';
 import 'playback_operation_coordinator.dart';
 import 'playback_session_bootstrap.dart';
+import 'multipart_media.dart';
 import 'playback_settings.dart';
 
 typedef InlinePlayerFactory = Player Function();
 
 class MediaKitInlinePlaybackSession extends ChangeNotifier
-    implements InlinePlaybackSession {
+    implements InlinePlaybackSession, InlinePlaybackVolume {
   MediaKitInlinePlaybackSession._({
     required this.itemId,
     required PlaybackItemSession itemSession,
@@ -91,6 +92,15 @@ class MediaKitInlinePlaybackSession extends ChangeNotifier
         entry: 'inline',
         api: api,
         item: item,
+        physicalSources:
+            api.knownMultipart(item.id)?.sourcesFor(item) ??
+            (hasMultipartDiscoveryHint(item)
+                ? PhysicalPlaybackSources(
+                    item,
+                    otherPartIds: const {},
+                    itemDurationIsPhysical: false,
+                  )
+                : null),
         engine: MediaKitPlaybackEngine(
           player,
           nativeOperationTimeouts: nativeOperationTimeouts,
@@ -168,6 +178,12 @@ class MediaKitInlinePlaybackSession extends ChangeNotifier
 
   @override
   Future<void> pause() => _controller.pause();
+
+  @override
+  Future<void> setMuted(bool muted) async {
+    final engine = _controller.engine;
+    if (engine is MediaKitPlaybackEngine) await engine.setMuted(muted);
+  }
 
   @override
   Future<void> quiesce() => _controller.quiesce();

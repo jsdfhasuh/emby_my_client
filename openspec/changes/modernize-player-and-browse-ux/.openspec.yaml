@@ -1,0 +1,29 @@
+schema: spec-driven
+created: '2026-12-01'
+goal: >-
+  全面升级 Emby 客户端的全站浏览体验（自适应导航壳层、首页 Next Up 与精选横幅、媒体库多视图与目录面包屑、搜索增强、详情页播前选流与剧集闭环）、多 Part 分段媒体支持（按需核实真实文件，主文件优先的全部连播、仅编号段、单文件及自选队列，真实 EOF、STRM 直连及段内续播）及现代影院级播放器（渐变 HUD、右侧半透明抽屉、同逻辑媒体内继承的会话级倍速、1.0x-3.0x 双指无级缩放平移、长按倍速、音量增益与主副双字幕）。补齐物理源归属隔离、可信段内时长、显式起点与 Played 三态，并以 Stitch Obsidian Cinema 设计及实机截图对照作为交付依据。 本次复审补充首页本机续播、跨设备离线断点、浏览缓存兼容、睡眠与后台播放优先级，以及字幕绘制和旋转视频验收。
+affected_areas:
+  - lib/data/emby_api.dart
+  - lib/data/browse_cache.dart
+  - lib/data/account_data_cleanup.dart
+  - lib/models/emby_models.dart
+  - lib/playback/
+  - lib/library/library_playback_queue.dart
+  - lib/offline/offline_progress_sync.dart
+  - lib/downloads/download_repository.dart
+  - lib/ui/home_shell.dart
+  - lib/ui/home_screen.dart
+  - lib/ui/library_screen.dart
+  - lib/ui/search_screen.dart
+  - lib/ui/item_detail_screen.dart
+  - lib/ui/offline_playback_entry.dart
+  - lib/ui/player_screen.dart
+  - lib/ui/player/
+  - lib/ui/photos/photo_viewer_screen.dart
+  - lib/ui/photos/inline_video_page.dart
+  - lib/ui/widgets/
+  - android/app/src/main/kotlin/
+  - android/app/src/main/AndroidManifest.xml
+  - ios/Runner/
+  - .github/workflows/ios-core.yml
+  - test/

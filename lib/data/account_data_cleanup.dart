@@ -8,6 +8,7 @@ import '../downloads/download_settings.dart';
 import '../downloads/download_connection.dart';
 import '../models/emby_models.dart';
 import '../playback/playback_settings_repository.dart';
+import '../playback/multipart_history.dart';
 import '../playback/subtitle_preferences_repository.dart';
 import '../search/search_history_store.dart';
 import '../settings/library_category_settings.dart';
@@ -101,6 +102,7 @@ class AccountDataCleanup {
       _librarySortPreferenceStore.clear(scope),
       _searchHistoryStore.clear(scope),
       _playbackSettingsRepository.deleteAccountSettings(session),
+      MultipartHistory(scope).clear(),
       _subtitlePreferencesRepository.deleteAccountPreferences(session),
     ]);
   }
