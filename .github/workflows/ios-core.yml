@@ -209,6 +209,28 @@ jobs:
       - name: Build and verify pinned embedded Hysteria2 core
         run: python3 scripts/android/build_hysteria2.py all
 
+      - name: Configure Maven Central mirror for Android builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle_init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$gradle_init_dir"
+          cat >"$gradle_init_dir/emby-maven-central.init.gradle" <<'GRADLE'
+          // Native CI runners can be rate-limited by the Maven Central CDN.
+          def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  google()
+                  maven { url = centralMirror }
+                  gradlePluginPortal()
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  google()
+                  maven { url = centralMirror }
+              }
+          }
+          GRADLE
+
       - name: Build synthetic subtitle UI harnesses separately
         shell: bash
         run: |
