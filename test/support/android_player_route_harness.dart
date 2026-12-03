@@ -460,16 +460,34 @@ Future<void> _tapAt(Offset point) async {
 
 Future<void> _tapElement(Element? Function() locate) async {
   Map<String, Object?> beforeEnsure = {};
+  var reveals = 0;
+  var readiness = 'no target';
   late Future<void> pointerReleased;
-  await actOnCurrentHarnessTarget(
+  HitTestResult hitAt(Offset point) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(
+      result,
+      point,
+      WidgetsBinding.instance.platformDispatcher.views.first.viewId,
+    );
+    return result;
+  }
+
+  final tap = actOnCurrentHarnessTarget(
     locate: locate,
     ready: (element) {
       if (!element.mounted) return false;
+      final render = element.findRenderObject();
+      if (render is! RenderBox || !render.attached || !render.hasSize) {
+        readiness = 'waiting for layout';
+        return false;
+      }
       final route = ModalRoute.of(element);
       if (route != null &&
           (!route.isCurrent ||
               (route.animation != null &&
                   route.animation!.status != AnimationStatus.completed))) {
+        readiness = 'route ${route.isCurrent} ${route.animation?.status}';
         return false;
       }
       var blocked = false;
@@ -477,21 +495,30 @@ Future<void> _tapElement(Element? Function() locate) async {
         if (ancestor.widget is IgnorePointer &&
             (ancestor.widget as IgnorePointer).ignoring) {
           blocked = true;
+          readiness = 'IgnorePointer at depth ${ancestor.depth}';
         }
         if (ancestor.widget is Offstage &&
             (ancestor.widget as Offstage).offstage) {
           blocked = true;
+          readiness = 'Offstage';
         }
         return true;
       });
+      if (!blocked) readiness = 'ready';
       return !blocked;
     },
-    ensureVisible: (element) {
+    ensureVisible: (element) async {
       beforeEnsure = _tapContext(element);
-      return Scrollable.ensureVisible(
-        element,
-        duration: const Duration(milliseconds: 200),
-      );
+      final box = element.findRenderObject()! as RenderBox;
+      final point = box.localToGlobal(box.size.center(Offset.zero));
+      if (hitAt(point).path.any((entry) => identical(entry.target, box))) {
+        return;
+      }
+      final scroll = Scrollable.maybeOf(element);
+      if (scroll != null) {
+        reveals++;
+        await scroll.position.ensureVisible(box);
+      }
     },
     endOfFrame: () {
       WidgetsBinding.instance.scheduleFrame();
@@ -500,12 +527,7 @@ Future<void> _tapElement(Element? Function() locate) async {
     act: (element) {
       final box = element.findRenderObject()! as RenderBox;
       final point = box.localToGlobal(box.size.center(Offset.zero));
-      final hit = HitTestResult();
-      WidgetsBinding.instance.hitTestInView(
-        hit,
-        point,
-        WidgetsBinding.instance.platformDispatcher.views.first.viewId,
-      );
+      final hit = hitAt(point);
       final targetHit = hit.path.any((entry) => identical(entry.target, box));
       _interactions.add({
         'action': 'tap',
@@ -537,6 +559,14 @@ Future<void> _tapElement(Element? Function() locate) async {
       pointerReleased = _tapAt(point);
     },
   );
+  try {
+    await tap;
+  } on StateError catch (error) {
+    throw StateError(
+      '${error.message}, target=${locate()?.widget.key}, '
+      'readiness=$readiness, reveals=$reveals',
+    );
+  }
   await pointerReleased;
 }
 
@@ -651,13 +681,26 @@ Future<void> _options() async {
   await _tapElement(subtitleTab);
   await _until(() {
     final tab = subtitleTab();
-    return tab != null && DefaultTabController.maybeOf(tab)?.index == 2;
+    final controller = tab == null ? null : DefaultTabController.maybeOf(tab);
+    return controller != null &&
+        controller.index == 2 &&
+        !controller.indexIsChanging;
   }, 'subtitle tab selected');
 }
 
 Future<void> _selectNative(String id) async {
   await _options();
-  await _tapKey('native-subtitle-$id');
+  // The native rows can briefly disappear when memory pressure reopens the
+  // input. Wait for the row instead of scrolling past it while it reloads.
+  await _tapElement(
+    () => _elements(
+      (widget) =>
+          widget is ListTile &&
+          widget.key == ValueKey('native-subtitle-$id') &&
+          widget.enabled &&
+          widget.onTap != null,
+    ).where((element) => ModalRoute.of(element)?.isCurrent == true).firstOrNull,
+  );
   await _until(
     () => _elements((w) => w is BottomSheet).isEmpty,
     'native sheet close',
