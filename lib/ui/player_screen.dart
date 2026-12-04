@@ -4268,13 +4268,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                       onPressed: _enterPictureInPicture,
                       icon: const Icon(Icons.picture_in_picture_alt),
                     ),
-                  Tooltip(
-                    message: '播放设置（长按快捷设置）',
-                    triggerMode: TooltipTriggerMode.manual,
+                  TooltipTheme(
+                    data: TooltipTheme.of(context).copyWith(
+                      triggerMode: TooltipTriggerMode.manual,
+                    ),
                     child: GestureDetector(
                       onLongPress: _showHudMenu,
                       child: IconButton(
                         key: const ValueKey('player-options'),
+                        tooltip: '播放设置',
                         onPressed: _showPlaybackOptions,
                         icon: const Icon(Icons.tune),
                       ),

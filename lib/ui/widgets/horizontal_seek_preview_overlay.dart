@@ -463,6 +463,15 @@ class HorizontalSeekPreviewOverlay extends StatelessWidget {
             '${_formatDuration(targetPosition)} / ${_formatDuration(duration)}',
             style: const TextStyle(color: Color(0xFFD0D5D6), fontSize: 13),
           ),
+          if (!previewDisabled && !showPreviewImage && previewUnavailable)
+            Text(
+              _previewFailureMessage(previewFailureReason),
+              key: const ValueKey('horizontal-seek-preview-unavailable'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFD0D5D6), fontSize: 11),
+            ),
           if (chapterName case final name?)
             Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         ],
@@ -476,6 +485,19 @@ class HorizontalSeekPreviewOverlay extends StatelessWidget {
     final seconds = value.inSeconds.remainder(60).toString().padLeft(2, '0');
     return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
   }
+
+  String _previewFailureMessage(TrickplayPreviewFailureReason? reason) =>
+      switch (reason) {
+        TrickplayPreviewFailureReason.metadataUnavailable =>
+          '服务器未生成 Trickplay，仅显示时间与进度',
+        TrickplayPreviewFailureReason.sourceMismatch =>
+          '当前媒体源没有 Trickplay，仅显示时间与进度',
+        TrickplayPreviewFailureReason.invalidMetadata => '服务器缩略图信息无效，仅显示时间与进度',
+        TrickplayPreviewFailureReason.requestTimeout => '服务器缩略图请求超时，仅显示时间与进度',
+        TrickplayPreviewFailureReason.networkFailure => '服务器缩略图网络加载失败，仅显示时间与进度',
+        TrickplayPreviewFailureReason.decodeFailure => '服务器缩略图解码失败，仅显示时间与进度',
+        null => '暂无可用画面',
+      };
 }
 
 class _TrickplayImageLoadCancelled implements Exception {
