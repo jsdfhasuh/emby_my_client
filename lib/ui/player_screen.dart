@@ -4179,6 +4179,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Widget _buildControls() {
+    final theme = TooltipTheme.of(context);
+    final manual = theme.copyWith(triggerMode: TooltipTriggerMode.manual);
     final parts = _multipart;
     final compactHeader =
         _videoViewport.width < 560 ||
@@ -4269,9 +4271,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       icon: const Icon(Icons.picture_in_picture_alt),
                     ),
                   TooltipTheme(
-                    data: TooltipTheme.of(context).copyWith(
-                      triggerMode: TooltipTriggerMode.manual,
-                    ),
+                    data: manual,
                     child: GestureDetector(
                       onLongPress: _showHudMenu,
                       child: IconButton(
