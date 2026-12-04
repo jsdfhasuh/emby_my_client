@@ -215,6 +215,17 @@ def main():
             raise ValueError("Unexpected launcher component")
         run("shell", "am", "start", "-n", component)
         if not finished.wait(max(240, len(STAGES) * 20)):
+            # A stalled or crashed app may never reach its diagnostic endpoint.
+            # Collect evidence from the disposable emulator before teardown.
+            for name, command in (
+                ("timeout-logcat.txt", ("logcat", "-d", "-t", "2000", "-v", "threadtime")),
+                ("timeout-screen.png", ("exec-out", "screencap", "-p")),
+            ):
+                try:
+                    result = run(*command, capture_output=True, timeout=15)
+                    (output / name).write_bytes(result.stdout)
+                except (OSError, subprocess.SubprocessError) as error:
+                    (output / (name + ".error.txt")).write_text(str(error), encoding="utf-8")
             raise RuntimeError("Production route harness did not finish cleanup")
         protocol.finish()
         print(f"ANDROID_PRODUCTION_PLAYER_ROUTE=PASSED stages={len(STAGES)} nativePixelGate=SEPARATE_REQUIRED")
