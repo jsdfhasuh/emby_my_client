@@ -87,7 +87,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final entry = find.byKey(const ValueKey('playback-preferences-entry'));
-    await tester.ensureVisible(entry);
+    await tester.scrollUntilVisible(entry, 200);
     await tester.pumpAndSettle();
     expect(entry.hitTestable(), findsOneWidget);
     await tester.tap(entry);
