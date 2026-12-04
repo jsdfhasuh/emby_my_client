@@ -762,19 +762,21 @@ Future<Map<String, Object?>> _playbackSnapshot() async {
   return result;
 }
 
-Future<void> _waitForPlaying(bool playing) async {
+Future<Map<String, Object?>> _waitForPlaying(bool playing) async {
   final deadline = DateTime.now().add(const Duration(seconds: 15));
   Map<String, Object?> snapshot;
   do {
     snapshot = await _playbackSnapshot();
-    if (harnessPlayingAcknowledged(snapshot, playing)) {
+    if (harnessPlayingAcknowledged(snapshot, playing) &&
+        snapshot['dartDurationMs'] == 12000 &&
+        double.tryParse('${snapshot['duration']}') == 12) {
       _interactions.add({
         'action': 'playback-ack',
         'atUs': _eventClock.elapsedMicroseconds,
         'playing': playing,
         'playback': snapshot,
       });
-      return;
+      return snapshot;
     }
     await Future<void>.delayed(const Duration(milliseconds: 40));
   } while (DateTime.now().isBefore(deadline));
@@ -908,10 +910,9 @@ Future<void> _stage(
       'Downloaded playback must use the verified local file without network',
     );
   }
-  final playback = routeShown ? await _playbackSnapshot() : null;
-  if (routeShown && !harnessPlayingAcknowledged(playback!, false)) {
-    throw StateError('UI stage must be paused: $stage, $playback');
-  }
+  // Android can reopen the input after a subtitle choice, including from a
+  // system memory-pressure notification. Capture only a confirmed paused frame.
+  final playback = routeShown ? await _waitForPlaying(false) : null;
   await _report({
     'stage': stage,
     'playback': playback,
