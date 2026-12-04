@@ -1,0 +1,26 @@
+schema: spec-driven
+created: '2026-12-04'
+goal: >-
+  在不重构播放器和浏览底层架构的前提下，精修 EmoEmby 的响应式导航、首页精选、媒体库视图密度、搜索混排、多段观看状态和播放器 HUD/快捷面板；复用现有 Store、卡片、分页、播放会话与面板宿主，修复账户偏好覆盖、分段状态遗漏和浮层遮挡。
+affected_areas:
+  - lib/settings/library_category_settings.dart
+  - lib/settings/library_sort_preferences.dart
+  - lib/data/account_data_cleanup.dart
+  - lib/ui/home_shell.dart
+  - lib/ui/home_shell_navigation.dart
+  - lib/ui/home_screen.dart
+  - lib/ui/settings_screen.dart
+  - lib/ui/library_screen.dart
+  - lib/library/library_content_profile.dart
+  - lib/library/library_grid_geometry.dart
+  - lib/ui/widgets/media_widgets.dart
+  - lib/ui/widgets/library_watch_status_badge.dart
+  - lib/ui/search_screen.dart
+  - lib/ui/widgets/library_mixed_entry_card.dart
+  - lib/ui/widgets/person_widgets.dart
+  - lib/ui/media_playback_launcher.dart
+  - lib/ui/item_detail_screen.dart
+  - lib/ui/widgets/multipart_options.dart
+  - lib/ui/player_screen.dart
+  - lib/data/emby_api.dart
+  - test/

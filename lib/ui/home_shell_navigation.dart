@@ -8,6 +8,9 @@ import '../platform/platform_capabilities.dart';
 
 final homeShellRouteObserver = RouteObserver<ModalRoute<dynamic>>();
 
+bool usesWideHomeNavigation(BuildContext context) =>
+    MediaQuery.sizeOf(context).width >= 720;
+
 typedef LegacyGenreNavigationCallback =
     Future<void> Function(
       BuildContext sourceContext,
@@ -43,6 +46,8 @@ class HomeShellNavigationActions {
     required this.showSearch,
     required this.openSettings,
     required this.openAccount,
+    this.openDownloads,
+    this.canOpenDownloads,
     this.openGenre,
     this.openGenreRequest,
   });
@@ -51,8 +56,13 @@ class HomeShellNavigationActions {
   final VoidCallback showSearch;
   final Future<void> Function() openSettings;
   final Future<void> Function() openAccount;
+  final Future<void> Function()? openDownloads;
+  final bool Function()? canOpenDownloads;
   final LegacyGenreNavigationCallback? openGenre;
   final Future<void> Function(GenreNavigationRequest request)? openGenreRequest;
+
+  Future<void> Function()? get _availableDownloads =>
+      canOpenDownloads?.call() == false ? null : openDownloads;
 }
 
 class LargeScreenPageChrome extends StatelessWidget
@@ -86,6 +96,12 @@ class LargeScreenPageChrome extends StatelessWidget
           onPressed: navigationActions.showSearch,
           icon: const Icon(Icons.search),
         ),
+        if (navigationActions._availableDownloads case final openDownloads?)
+          IconButton(
+            tooltip: '离线下载',
+            onPressed: () => unawaited(openDownloads()),
+            icon: const Icon(Icons.download_outlined),
+          ),
         IconButton(
           key: const ValueKey('large-screen-settings'),
           tooltip: '设置',

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
 
 const libraryMediaGridGeometry = LibraryMediaGridGeometry();
@@ -48,11 +50,12 @@ abstract class LibraryGridGeometry extends SliverGridDelegate {
   @override
   SliverGridLayout getLayout(SliverConstraints constraints) {
     final fixedCount = crossAxisCount;
+    final extent = _extentFor(constraints);
     if (fixedCount != null) {
       return SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: fixedCount,
         childAspectRatio: childAspectRatio,
-        mainAxisExtent: mainAxisExtent,
+        mainAxisExtent: extent,
         crossAxisSpacing: crossAxisSpacing,
         mainAxisSpacing: mainAxisSpacing,
       ).getLayout(constraints);
@@ -60,10 +63,20 @@ abstract class LibraryGridGeometry extends SliverGridDelegate {
     return SliverGridDelegateWithMaxCrossAxisExtent(
       maxCrossAxisExtent: maxCrossAxisExtent,
       childAspectRatio: childAspectRatio,
-      mainAxisExtent: mainAxisExtent,
+      mainAxisExtent: extent,
       crossAxisSpacing: crossAxisSpacing,
       mainAxisSpacing: mainAxisSpacing,
     ).getLayout(constraints);
+  }
+
+  double? _extentFor(SliverConstraints constraints) => mainAxisExtent;
+
+  double _cellWidth(SliverConstraints constraints) {
+    final width = constraints.crossAxisExtent;
+    final count =
+        crossAxisCount ??
+        math.max(1, (width / (maxCrossAxisExtent + crossAxisSpacing)).ceil());
+    return math.max(0, width - crossAxisSpacing * (count - 1)) / count;
   }
 
   @override
@@ -132,7 +145,47 @@ class LibraryMediaGridGeometry extends LibraryGridGeometry {
     super.mainAxisExtent,
     super.crossAxisSpacing = 12,
     super.mainAxisSpacing = 18,
+    this.posterMetadataHeight,
   });
+
+  final double? posterMetadataHeight;
+
+  @override
+  double? _extentFor(SliverConstraints constraints) {
+    final metadataHeight = posterMetadataHeight;
+    if (metadataHeight == null) return mainAxisExtent;
+    final width = _cellWidth(constraints);
+    return math.max(width / childAspectRatio, width * 3 / 2 + metadataHeight);
+  }
+
+  @override
+  bool shouldRelayout(covariant LibraryGridGeometry oldDelegate) =>
+      oldDelegate is! LibraryMediaGridGeometry ||
+      oldDelegate.posterMetadataHeight != posterMetadataHeight ||
+      super.shouldRelayout(oldDelegate);
+}
+
+class LibraryLandscapeGridGeometry extends LibraryGridGeometry {
+  const LibraryLandscapeGridGeometry({
+    required this.metadataHeight,
+    super.padding = const EdgeInsets.all(16),
+    super.maxCrossAxisExtent = 280,
+    super.crossAxisCount,
+    super.crossAxisSpacing = 12,
+    super.mainAxisSpacing = 12,
+  }) : super(childAspectRatio: 16 / 9);
+
+  final double metadataHeight;
+
+  @override
+  double _extentFor(SliverConstraints constraints) =>
+      _cellWidth(constraints) * 9 / 16 + metadataHeight;
+
+  @override
+  bool shouldRelayout(covariant LibraryGridGeometry oldDelegate) =>
+      oldDelegate is! LibraryLandscapeGridGeometry ||
+      oldDelegate.metadataHeight != metadataHeight ||
+      super.shouldRelayout(oldDelegate);
 }
 
 class LibraryPhotoGridGeometry extends LibraryGridGeometry {

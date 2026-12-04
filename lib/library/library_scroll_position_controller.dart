@@ -86,11 +86,16 @@ class LibraryScrollPositionController extends ChangeNotifier {
     }
 
     final scrollOffset = math.max(0.0, constraints.scrollOffset);
+    final visibleStart = scrollOffset + math.max(0.0, constraints.overlap);
     final visibleEnd = scrollOffset + constraints.remainingPaintExtent;
-    var firstIndex = layout.getMinChildIndexForScrollOffset(scrollOffset);
+    if (visibleStart >= visibleEnd) {
+      _setLayout(snapshot: null, canShow: false);
+      return;
+    }
+    var firstIndex = layout.getMinChildIndexForScrollOffset(visibleStart);
     final firstGeometry = layout.getGeometryForChildIndex(firstIndex);
     if (firstGeometry.scrollOffset + firstGeometry.mainAxisExtent <=
-        scrollOffset + precisionErrorTolerance) {
+        visibleStart + precisionErrorTolerance) {
       firstIndex += layout.crossAxisCount;
     }
     firstIndex = firstIndex.clamp(0, loadedCount - 1);

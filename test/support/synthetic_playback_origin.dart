@@ -18,6 +18,7 @@ class SyntheticPlaybackOrigin {
   final Uint8List media;
   late final StreamSubscription<HttpRequest> _subscription;
   final requests = <String>[];
+  final itemOverrides = <String, Map<String, dynamic>>{};
   final progressBodies = <Map<String, dynamic>>[];
   final _held = <Completer<void>>[];
   int subtitleStatus = 200;
@@ -99,13 +100,16 @@ class SyntheticPlaybackOrigin {
     ],
   };
 
-  EmbyItem get item => EmbyItem.fromJson({
+  Map<String, dynamic> get _item => {
     'Id': 'generated',
     'Name': 'Generated subtitle fixture',
     'Type': 'Movie',
     'RunTimeTicks': 120000000,
     'MediaSources': [source],
-  });
+    ...?itemOverrides['generated'],
+  };
+
+  EmbyItem get item => EmbyItem.fromJson(_item);
 
   // Tests use this only in a scoped HttpOverrides zone around a fixture UI
   // interaction. The production loader's destination policy still applies.
@@ -167,6 +171,11 @@ class SyntheticPlaybackOrigin {
         return;
       }
       final path = request.uri.path;
+      final segments = request.uri.pathSegments;
+      final itemIndex = segments.indexOf('Items') + 1;
+      final itemId = itemIndex > 0 && itemIndex < segments.length
+          ? segments[itemIndex]
+          : null;
       if (path.contains('/Subtitles/')) {
         if (holdSubtitle) {
           final gate = Completer<void>();
@@ -193,7 +202,7 @@ class SyntheticPlaybackOrigin {
         request.response.write(
           jsonEncode({
             'PlaySessionId': 'generated-session',
-            'MediaSources': [source],
+            'MediaSources': itemOverrides[itemId]?['MediaSources'] ?? [source],
           }),
         );
       } else if (path.endsWith('/stream') || path == '/synthetic-pgs.mkv') {
@@ -225,16 +234,12 @@ class SyntheticPlaybackOrigin {
           progressBodies.add(jsonDecode(body) as Map<String, dynamic>);
         }
         request.response.statusCode = 204;
-      } else if (path.endsWith('/Items/generated')) {
+      } else if (itemId != null &&
+          segments.last == itemId &&
+          (itemId == 'generated' || itemOverrides.containsKey(itemId))) {
         request.response.headers.contentType = ContentType.json;
         request.response.write(
-          jsonEncode({
-            'Id': 'generated',
-            'Name': 'Generated subtitle fixture',
-            'Type': 'Movie',
-            'RunTimeTicks': 120000000,
-            'MediaSources': [source],
-          }),
+          jsonEncode(itemId == 'generated' ? _item : itemOverrides[itemId]),
         );
       } else if (path.contains('/ActiveEncodings')) {
         request.response.statusCode = 204;

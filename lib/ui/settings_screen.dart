@@ -192,6 +192,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
               ),
+            _categorySwitch(
+              icon: Icons.featured_play_list_outlined,
+              label: '显示首页精选',
+              value: _settings.showHomeSpotlight,
+              onChanged: (value) =>
+                  _update(_settings.copyWith(showHomeSpotlight: value)),
+            ),
             const Divider(),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),

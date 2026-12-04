@@ -1,32 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/emby_models.dart';
 import '../../playback/multipart_media.dart';
 import '../../playback/track_mapper.dart';
+import '../multipart_playback_options_data.dart';
 
-class MultipartPlaybackChoice {
-  const MultipartPlaybackChoice(
-    this.selection, {
-    this.sourceId,
-    this.audioIndex,
-    this.subtitleIndex,
-    this.start = Duration.zero,
-    this.localResume = false,
-  });
-
-  final MultipartSelection selection;
-  final String? sourceId;
-  final int? audioIndex;
-  final int? subtitleIndex;
-  final Duration start;
-  final bool localResume;
-}
+export '../multipart_playback_options_data.dart' show MultipartPlaybackChoice;
 
 Future<MultipartPlaybackChoice?> showMultipartOptions(
   BuildContext context, {
   required MultipartMedia media,
   MultipartSelection? initial,
-  MultipartPlaybackChoice? resume,
+  MultipartStatusLoader? loadStatus,
   Future<MultipartMedia> Function()? retry,
 }) => showModalBottomSheet<MultipartPlaybackChoice>(
   context: context,
@@ -38,7 +25,7 @@ Future<MultipartPlaybackChoice?> showMultipartOptions(
       child: MultipartOptions(
         media: media,
         initial: initial,
-        resume: resume,
+        loadStatus: loadStatus,
         retry: retry,
         onPlay: (choice) => Navigator.pop(context, choice),
       ),
@@ -52,15 +39,19 @@ class MultipartOptions extends StatefulWidget {
     required this.media,
     required this.onPlay,
     this.initial,
-    this.resume,
+    this.loadStatus,
     this.retry,
+    this.playbackUpdates,
+    this.playingPart,
   });
 
   final MultipartMedia media;
   final MultipartSelection? initial;
-  final MultipartPlaybackChoice? resume;
+  final MultipartStatusLoader? loadStatus;
   final ValueChanged<MultipartPlaybackChoice> onPlay;
   final Future<MultipartMedia> Function()? retry;
+  final Listenable? playbackUpdates;
+  final (String, Duration)? Function()? playingPart;
 
   @override
   State<MultipartOptions> createState() => _MultipartOptionsState();
@@ -75,6 +66,8 @@ class _MultipartOptionsState extends State<MultipartOptions> {
   final _audio = <String, int>{};
   final _subtitle = <String, int>{};
   bool _retrying = false;
+  int _statusGeneration = 0;
+  MultipartOptionsData? _status;
   List<EmbyItem>? _draftOrder;
   Set<String>? _draftEnabled;
 
@@ -82,7 +75,7 @@ class _MultipartOptionsState extends State<MultipartOptions> {
   void initState() {
     super.initState();
     _media = widget.media;
-    final initial = widget.initial ?? widget.resume?.selection;
+    final initial = widget.initial;
     _mode = _media.incomplete
         ? MultipartMode.single
         : initial?.mode ?? MultipartMode.all;
@@ -93,6 +86,19 @@ class _MultipartOptionsState extends State<MultipartOptions> {
     _startId = _queue.any((part) => part.id == selected)
         ? selected!
         : _queue.first.id;
+    unawaited(_loadStatus());
+  }
+
+  Future<void> _loadStatus() async {
+    final load = widget.loadStatus;
+    if (load == null) return;
+    final generation = ++_statusGeneration;
+    final media = _media;
+    bool isCurrent() => mounted && generation == _statusGeneration;
+    final status = await load(media, isCurrent);
+    if (status != null && isCurrent() && identical(status.media, media)) {
+      setState(() => _status = status);
+    }
   }
 
   int get _index => _queue.indexWhere((part) => part.id == _startId);
@@ -144,19 +150,28 @@ class _MultipartOptionsState extends State<MultipartOptions> {
   Future<void> _retry() async {
     final retry = widget.retry;
     if (_retrying || retry == null) return;
-    setState(() => _retrying = true);
+    setState(() {
+      _retrying = true;
+      _status = null;
+      _statusGeneration++;
+    });
     try {
       final result = await retry();
-      if (!mounted) return;
+      if (!mounted || result.root.id != _media.root.id) return;
       setState(() {
         _media = result;
         _mode = result.incomplete ? MultipartMode.single : MultipartMode.all;
         _queue = result.parts;
-        _startId = _queue.first.id;
+        if (!_queue.any((part) => part.id == _startId)) {
+          _startId = _queue.first.id;
+        }
+        _draftOrder = null;
+        _draftEnabled = null;
         _versions.clear();
         _audio.clear();
         _subtitle.clear();
       });
+      unawaited(_loadStatus());
     } finally {
       if (mounted) setState(() => _retrying = false);
     }
@@ -175,13 +190,47 @@ class _MultipartOptionsState extends State<MultipartOptions> {
   Duration _duration(EmbyItem file) =>
       _media.sourcesFor(file).durationOf(_source(file, _sources(file)));
 
-  String _durationLabel(Duration duration) {
-    if (duration <= Duration.zero) return '时长未知';
-    final minutes = duration.inMinutes % 60;
-    final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
-    return duration.inHours == 0
-        ? '$minutes:$seconds'
-        : '${duration.inHours}:${minutes.toString().padLeft(2, '0')}:$seconds';
+  Widget? _partSubtitle(EmbyItem file, {required bool showFileName}) {
+    final name = showFileName ? multipartFileName(file) ?? file.name : null;
+    Widget? label() {
+      final active = widget.playingPart?.call();
+      final status = active?.$1 == file.id
+          ? '正在播放 · ${active!.$2 == Duration.zero ? '0:00' : multipartDurationLabel(active.$2)}'
+          : _status?.labelFor(file);
+      if (status == null && name == null) return null;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (name != null)
+            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (status != null) Text(status),
+        ],
+      );
+    }
+
+    final updates = widget.playbackUpdates;
+    return updates == null
+        ? label()
+        : ListenableBuilder(
+            listenable: updates,
+            builder: (_, _) => label() ?? const SizedBox.shrink(),
+          );
+  }
+
+  Widget? _resumeButton() {
+    final resume = _status?.resume;
+    if (resume == null || _media.incomplete) return null;
+    final part = _media.parts.indexWhere(
+      (file) => file.id == resume.selection.current.id,
+    );
+    return OutlinedButton.icon(
+      onPressed: () => widget.onPlay(resume),
+      icon: const Icon(Icons.history),
+      label: Text(
+        '续播第 ${part + 1} 段 · ${multipartDurationLabel(resume.start)}',
+      ),
+    );
   }
 
   @override
@@ -193,7 +242,9 @@ class _MultipartOptionsState extends State<MultipartOptions> {
     final total = durations.any((duration) => duration <= Duration.zero)
         ? Duration.zero
         : durations.fold(Duration.zero, (sum, duration) => sum + duration);
-    final resume = widget.resume;
+    final statusMessage =
+        _status?.message ??
+        (_status == null && widget.loadStatus != null ? '正在获取观看状态…' : null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -201,8 +252,24 @@ class _MultipartOptionsState extends State<MultipartOptions> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
             children: [
-              Text('播放选项', style: Theme.of(context).textTheme.titleLarge),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '播放选项',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  if (!_media.incomplete && widget.retry != null)
+                    IconButton(
+                      onPressed: _retrying ? null : _retry,
+                      tooltip: '刷新分段清单',
+                      icon: const Icon(Icons.refresh),
+                    ),
+                ],
+              ),
               const SizedBox(height: 12),
+              if (statusMessage != null) Text(statusMessage),
               if (_media.incomplete)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -259,15 +326,8 @@ class _MultipartOptionsState extends State<MultipartOptions> {
                         ? (multipartFileName(file) ?? file.name)
                         : '第 ${index + 1} 段',
                   ),
-                  subtitle: Text(
-                    [
-                      if (!single) multipartFileName(file) ?? file.name,
-                      '观看状态未确认',
-                    ].join(' · '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Text(_durationLabel(_duration(file))),
+                  subtitle: _partSubtitle(file, showFileName: !single),
+                  trailing: Text(multipartDurationLabel(_duration(file))),
                   onTap: () => setState(() => _startId = file.id),
                 ),
               ..._sourceControls(_queue[_index]),
@@ -279,23 +339,18 @@ class _MultipartOptionsState extends State<MultipartOptions> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('本次播放 ${remaining.length} 段 · ${_durationLabel(total)}'),
-              if (resume != null && !_media.incomplete)
-                OutlinedButton.icon(
-                  onPressed: () => widget.onPlay(resume),
-                  icon: const Icon(Icons.history),
-                  label: Text(
-                    '${resume.localResume ? '本机续播' : '继续播放'} · ${_durationLabel(resume.start)}',
-                  ),
-                ),
+              Text(
+                '本次播放 ${remaining.length} 段 · ${multipartDurationLabel(total)}',
+              ),
+              ?_resumeButton(),
               FilledButton.icon(
-                onPressed: _play,
+                onPressed: _retrying ? null : _play,
                 icon: const Icon(Icons.play_arrow),
                 label: Text(single ? '播放此文件' : '从第 ${_index + 1} 段播放'),
               ),
               if (!single && _index > 0)
                 TextButton(
-                  onPressed: () => _play(fromHead: true),
+                  onPressed: _retrying ? null : () => _play(fromHead: true),
                   child: const Text('从头播放'),
                 ),
             ],
@@ -465,19 +520,25 @@ class _MultipartOptionsState extends State<MultipartOptions> {
         ),
         Padding(
           padding: const EdgeInsets.all(12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              TextButton(
-                onPressed: () => setState(() {
-                  _draftOrder = null;
-                  _draftEnabled = null;
-                }),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: enabled.isEmpty ? null : _applyDraft,
-                child: const Text('使用这个队列'),
+              ?_resumeButton(),
+              Wrap(
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _draftOrder = null;
+                      _draftEnabled = null;
+                    }),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: enabled.isEmpty ? null : _applyDraft,
+                    child: const Text('使用这个队列'),
+                  ),
+                ],
               ),
             ],
           ),

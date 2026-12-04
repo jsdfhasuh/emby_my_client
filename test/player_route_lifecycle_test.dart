@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:emby_my_client/core/diagnostic_log.dart';
 
 import 'package:emby_my_client/data/emby_api.dart';
+import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/playback/cache/playback_cache_storage.dart';
+import 'package:emby_my_client/playback/multipart_media.dart';
+import 'package:emby_my_client/playback/playback_queue.dart';
 import 'package:emby_my_client/playback/playback_engine.dart';
 import 'package:emby_my_client/playback/playback_controller.dart';
 import 'package:emby_my_client/playback/playback_state.dart';
@@ -17,8 +20,10 @@ import 'package:emby_my_client/ui/player_screen.dart';
 import 'package:emby_my_client/ui/player_system_ui.dart';
 import 'package:emby_my_client/ui/widgets/playback_timeline.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'shared_preferences_async_test_backend.dart';
 import 'support/route_playback_engine.dart';
 import 'support/synthetic_playback_origin.dart';
 
@@ -209,6 +214,290 @@ void main() {
     await _close(tester);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('quick settings closes on the same playback info HTTP 503', (
+    tester,
+  ) async {
+    final fixture = await _mount(tester);
+    await fixture.open(tester);
+    await _subtitles(tester);
+    final controller = _optionsController(tester);
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await _flush(tester);
+    await tester.tap(_quickRate);
+    await _flush(tester);
+    expect(_quickSettings, findsOneWidget);
+    fixture.origin.holdPlaybackInfo = true;
+    fixture.origin.playbackInfoStatus = 503;
+    final reopening = controller.reconfigure(maxStreamingBitrate: 90000000);
+    await _until(
+      tester,
+      () => controller.state.phase == PlaybackPhase.resolving,
+    );
+    expect(_quickSettings, findsOneWidget);
+    fixture.origin.releasePlaybackInfo();
+    await _until(tester, () => controller.state.phase == PlaybackPhase.failed);
+    await reopening;
+    await _flush(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(_quickSettings, findsNothing);
+    expect(
+      find.byKey(const ValueKey('player-error-back')).hitTestable(),
+      findsOneWidget,
+    );
+    await _close(tester);
+  });
+
+  for (final wide in [false, true]) {
+    testWidgets(
+      'quick settings holds the HUD during play resume (wide=$wide)',
+      (tester) async {
+        final fixture = await _mount(
+          tester,
+          size: wide ? const Size(1040, 600) : const Size(700, 400),
+        );
+        final engine = await fixture.open(tester);
+        await tester.tap(find.byKey(const ValueKey('player-options')));
+        await _flush(tester);
+        final controller = _optionsController(tester);
+        if (wide) {
+          await tester.tap(find.byTooltip('关闭面板'));
+        } else {
+          Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+        }
+        await _flush(tester);
+        await tester.tap(find.byKey(const ValueKey('player-play-pause')));
+        await _until(tester, () => !engine.isPlaying);
+        await tester.tap(_quickRate);
+        await _flush(tester);
+        expect(_quickSettings, findsOneWidget);
+        expect(find.byType(BottomSheet), wide ? findsNothing : findsOneWidget);
+        unawaited(controller.play());
+        await _until(tester, () => controller.state.isPlaying);
+        await tester.pump(const Duration(seconds: 4));
+        expect(_quickSettings, findsOneWidget);
+        expect(find.byType(PlaybackTimeline), findsOneWidget);
+        if (wide) {
+          await tester.tap(find.byTooltip('关闭面板'));
+        } else {
+          Navigator.of(tester.element(_quickSettings)).pop();
+        }
+        await _flush(tester);
+        expect(find.byType(PlaybackTimeline).hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byType(PlaybackTimeline), findsNothing);
+        await tester.tapAt(
+          tester.getTopLeft(find.byKey(const ValueKey('player-video'))) +
+              const Offset(30, 140),
+        );
+        await _flush(tester);
+        await _close(tester);
+      },
+    );
+  }
+
+  testWidgets('the HUD and both option panels display 1.25×', (tester) async {
+    final fixture = await _mount(tester);
+    final engine = await fixture.open(tester);
+    await _chooseQuarterRate(tester);
+    expect(engine.rates.last, 1.25);
+    expect(
+      tester.widget<ActionChip>(_quickRate).label,
+      isA<Text>().having((text) => text.data, 'text', '1.25×'),
+    );
+    await tester.tap(_quickRate);
+    await _flush(tester);
+    final ratePick = find.descendant(
+      of: _quickSettings,
+      matching: find.widgetWithText(ListTile, '1.25×'),
+    );
+    expect(tester.widget<ListTile>(ratePick).selected, isTrue);
+    Navigator.of(tester.element(_quickSettings)).pop();
+    await _flush(tester);
+    final more = find.widgetWithText(ActionChip, '更多');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await _flush(tester);
+    await tester.tap(
+      find.descendant(of: find.byType(TabBar), matching: find.text('播放')),
+    );
+    await _flush(tester);
+    final fullRate = find.byWidgetPredicate(
+      (widget) => widget is SegmentedButton<double>,
+    );
+    final settingsList = find.descendant(
+      of: find.byType(TabBarView),
+      matching: find.byType(ListView),
+    );
+    await tester.scrollUntilVisible(
+      fullRate,
+      150,
+      scrollable: find
+          .descendant(of: settingsList, matching: find.byType(Scrollable))
+          .first,
+    );
+    expect(tester.widget<SegmentedButton<double>>(fullRate).selected, {1.25});
+    expect(
+      (await fixture.settings.load(fixture.api.session)).settings.playbackRate,
+      1,
+    );
+    await _close(tester);
+    final reopened = await fixture.open(tester);
+    expect(reopened.rates.last, 1);
+    await _close(tester);
+  });
+
+  testWidgets('quick ratio saves and Android PiP closes just the panel', (
+    tester,
+  ) async {
+    const channel = MethodChannel('emby_my_client/picture_in_picture');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Future<void> deliverMode(bool active) => messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('pipModeChanged', active)),
+      null,
+    );
+    final fixture = await _mount(
+      tester,
+      capabilities: PlatformCapabilities.android,
+    );
+    await fixture.open(tester);
+    final fit = find.byKey(const ValueKey('player-quick-fit'));
+    await tester.ensureVisible(fit);
+    await tester.tap(fit);
+    await _flush(tester);
+    await tester.tap(
+      find.descendant(of: _quickSettings, matching: find.text('裁剪')),
+    );
+    await _flush(tester);
+    expect(
+      (await fixture.settings.load(fixture.api.session)).settings.videoFit,
+      'cover',
+    );
+
+    await tester.tap(fit);
+    await _flush(tester);
+    expect(_quickSettings, findsOneWidget);
+    await deliverMode(true);
+    await _flush(tester);
+    expect(_quickSettings, findsNothing);
+    expect(find.byType(PlayerScreen), findsOneWidget);
+    expect(find.byType(PlaybackTimeline), findsNothing);
+    await deliverMode(false);
+    await tester.pump();
+    await tester.tapAt(
+      tester.getTopLeft(find.byKey(const ValueKey('player-video'))) +
+          const Offset(30, 140),
+    );
+    await _flush(tester);
+    await _close(tester);
+  });
+
+  testWidgets('a single episode advances when the countdown expires', (
+    tester,
+  ) async {
+    final fixture = await _mount(tester, episodeQueue: true);
+    final engine = await fixture.open(tester);
+    engine.positions.add(const Duration(seconds: 4));
+    await tester.pump();
+    expect(find.text('10 秒后播放下一集'), findsOneWidget);
+    expect(find.text('跳过片尾'), findsNothing);
+    await tester.pump(const Duration(seconds: 11));
+    await _until(
+      tester,
+      () => fixture.engines.length == 2 && fixture.engines.last.isPlaying,
+    );
+    expect(
+      fixture.origin.requests.any(
+        (path) => path.contains('/generated-next/PlaybackInfo'),
+      ),
+      isTrue,
+    );
+    await _close(tester);
+  });
+
+  testWidgets(
+    'multipart credits and next actions share space and wait for EOF',
+    (tester) async {
+      final fixture = await _mount(
+        tester,
+        episodeQueue: true,
+        multipart: true,
+        size: const Size(750, 430),
+        textScale: 2,
+      );
+      await fixture.open(tester);
+      await _chooseQuarterRate(tester);
+      await tester.tap(find.byTooltip('下一段'));
+      await _until(
+        tester,
+        () => fixture.engines.length == 2 && fixture.engines.last.isPlaying,
+      );
+      final lastPart = fixture.engines.last;
+      expect(lastPart.rates.last, 1.25);
+      lastPart.positions.add(const Duration(seconds: 4));
+      await tester.pump();
+      final skip = find.text('跳过片尾');
+      final upcoming = find.text('播完后播放下一项');
+      expect(skip.hitTestable(), findsOneWidget);
+      expect(find.text('取消').hitTestable(), findsOneWidget);
+      expect(find.text('立即播放').hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(skip).bottom,
+        lessThan(tester.getRect(upcoming).top),
+      );
+      expect(
+        tester.getRect(upcoming).bottom,
+        lessThan(tester.getRect(find.byType(PlaybackTimeline)).top),
+      );
+      await tester.tap(_quickRate);
+      await _flush(tester);
+      expect(_quickSettings, findsOneWidget);
+      expect(
+        tester.getRect(skip).right,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(const ValueKey('player-video'))).right,
+        ),
+      );
+      await tester.tap(find.byTooltip('关闭面板'));
+      await _flush(tester);
+      await tester.pump(const Duration(seconds: 11));
+      expect(fixture.engines, hasLength(2));
+      expect(lastPart.isPlaying, isTrue);
+      expect(find.byType(PlaybackTimeline), findsNothing);
+      expect(skip.hitTestable(), findsOneWidget);
+      await tester.tap(skip);
+      await _flush(tester);
+      expect(lastPart.seeks.last, const Duration(seconds: 8));
+      expect(fixture.engines, hasLength(2));
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(const ValueKey('player-video'))) +
+            const Offset(30, 140),
+      );
+      await _flush(tester);
+      await tester.tap(_quickRate);
+      await _flush(tester);
+      final staleRate = tester
+          .widget<ListTile>(
+            find.descendant(
+              of: _quickSettings,
+              matching: find.widgetWithText(ListTile, '1.25×'),
+            ),
+          )
+          .onTap!;
+      lastPart.positions.add(const Duration(seconds: 12));
+      lastPart.completion.add(true);
+      await _until(
+        tester,
+        () => fixture.engines.length == 3 && fixture.engines.last.isPlaying,
+      );
+      expect(_quickSettings, findsNothing);
+      staleRate();
+      expect(fixture.engines.last.rates.last, 1);
+      await _close(tester);
+    },
+  );
 
   testWidgets('stale subtitle sheet cannot select against a new input epoch', (
     tester,
@@ -427,6 +716,21 @@ Future<void> _flush(WidgetTester tester) async {
   }
 }
 
+final _quickRate = find.byKey(const ValueKey('player-quick-rate'));
+final _quickSettings = find.byKey(const ValueKey('player-quick-panel'));
+
+Future<void> _chooseQuarterRate(WidgetTester tester) async {
+  await tester.tap(_quickRate);
+  await _flush(tester);
+  final option = find.descendant(
+    of: _quickSettings,
+    matching: find.text('1.25×'),
+  );
+  await tester.ensureVisible(option);
+  await tester.tap(option);
+  await _flush(tester);
+}
+
 Future<void> _until(WidgetTester tester, bool Function() check) async {
   for (var i = 0; i < 50; i++) {
     if (check()) return;
@@ -451,10 +755,27 @@ Future<void> _close(WidgetTester tester) async {
   await _until(tester, () => find.byType(PlayerScreen).evaluate().isEmpty);
 }
 
-Future<_Fixture> _mount(WidgetTester tester) async {
+Future<_Fixture> _mount(
+  WidgetTester tester, {
+  Size size = const Size(860, 700),
+  double textScale = 1,
+  bool episodeQueue = false,
+  bool multipart = false,
+  PlatformCapabilities capabilities = PlatformCapabilities.unsupported,
+}) async {
   _diagnostics.clear();
   DiagnosticLog.instance.setTestSink(_diagnostics.add);
-  await tester.binding.setSurfaceSize(const Size(1000, 700));
+  if (multipart) {
+    final preferences = SharedPreferencesAsyncTestBackend.install();
+    addTearDown(preferences.restore);
+  }
+  await tester.binding.setSurfaceSize(size);
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   late final _Fixture fixture;
   await tester.runAsync(() async {
     final origin = await SyntheticPlaybackOrigin.start(
@@ -466,6 +787,9 @@ Future<_Fixture> _mount(WidgetTester tester) async {
       await Directory.systemTemp.createTemp('player-route-regression-'),
     );
   });
+  final (queue, parts) = episodeQueue
+      ? _episodeFixture(fixture, multipart: multipart)
+      : (null, null);
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await _flush(tester);
@@ -505,7 +829,9 @@ Future<_Fixture> _mount(WidgetTester tester) async {
                       builder: (_) => PlayerScreen(
                         api: fixture.api,
                         item: fixture.origin.item,
-                        capabilities: PlatformCapabilities.unsupported,
+                        queue: queue,
+                        multipart: parts,
+                        capabilities: capabilities,
                         systemControls: _Controls(),
                         systemUiController: fixture.systemUi,
                         cacheStorage: PlatformPlaybackCacheStorage(
@@ -526,6 +852,66 @@ Future<_Fixture> _mount(WidgetTester tester) async {
   );
   await _flush(tester);
   return fixture;
+}
+
+(PlaybackQueue, MultipartSelection?) _episodeFixture(
+  _Fixture fixture, {
+  required bool multipart,
+}) {
+  final origin = fixture.origin;
+  Map<String, dynamic> episode(String id, {bool credits = false}) => {
+    'Id': id,
+    'Name': id,
+    'Type': 'Episode',
+    'Path': '/generated/$id.mkv',
+    'RunTimeTicks': 120000000,
+    'MediaSources': [
+      {
+        ...origin.source,
+        'Id': '$id-source',
+        'ItemId': id,
+        'Path': '/generated/$id.mkv',
+      },
+    ],
+    if (credits)
+      'Chapters': [
+        {
+          'Name': 'Credits',
+          'StartPositionTicks': 40000000,
+          'MarkerType': 'CreditsStart',
+        },
+        {
+          'Name': 'End credits',
+          'StartPositionTicks': 80000000,
+          'MarkerType': 'CreditsEnd',
+        },
+      ],
+  };
+  final next = episode('generated-next');
+  final part = episode('generated-part', credits: true);
+  origin.itemOverrides.addAll({
+    'generated': episode('generated', credits: !multipart),
+    'generated-next': next,
+    if (multipart) 'generated-part': part,
+  });
+  final root = origin.item;
+  final queue = PlaybackQueue(
+    api: fixture.api,
+    initialItems: [root, EmbyItem.fromJson(next)],
+  );
+  if (!multipart) return (queue, null);
+  final media = MultipartMedia(
+    root: root,
+    parts: [root, EmbyItem.fromJson(part)],
+  );
+  return (
+    queue,
+    MultipartSelection(
+      media: media,
+      mode: MultipartMode.all,
+      queue: media.parts,
+    ),
+  );
 }
 
 class _Fixture {
@@ -586,6 +972,7 @@ class _Engine extends RoutePlaybackEngine
 
   final externalUris = <Uri>[];
   final seeks = <Duration>[];
+  final rates = <double>[];
   int lifecyclePauses = 0;
   int lifecycleResumes = 0;
   @override
@@ -620,6 +1007,9 @@ class _Engine extends RoutePlaybackEngine
     seeks.add(position);
     await super.seek(position);
   }
+
+  @override
+  Future<void> setRate(double rate) async => rates.add(rate);
 
   @override
   Future<void> loadExternalSubtitle(

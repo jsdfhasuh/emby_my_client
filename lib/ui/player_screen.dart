@@ -51,6 +51,7 @@ import 'widgets/playback_cache_status_section.dart';
 import 'widgets/playback_subtitle_options.dart';
 import 'widgets/configured_playback_video.dart';
 import 'diagnostic_log_screen.dart';
+import 'multipart_playback_options_data.dart';
 import 'widgets/horizontal_seek_preview_overlay.dart';
 import 'widgets/playback_timeline.dart';
 import 'widgets/multipart_options.dart';
@@ -60,6 +61,18 @@ import '../playback/track_mapper.dart';
 import '../realtime/emby_event.dart';
 import 'player_system_ui.dart';
 import 'player_playback_backend.dart';
+
+enum _QuickPlayerSetting { rate, fit, orientation }
+
+const _playerRates = <double>[.5, 1, 1.25, 1.5, 2, 3];
+const _playerFits = [
+  ('contain', '适应', Icons.fit_screen),
+  ('cover', '裁剪', Icons.crop),
+  ('fill', '填充', Icons.aspect_ratio),
+];
+
+String _playerRateLabel(double rate) =>
+    '${rate == rate.roundToDouble() ? rate.toInt() : rate}×';
 
 abstract interface class PlayerSystemControls {
   Future<double> readBrightness();
@@ -274,6 +287,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   VoidCallback? _closeSidePanel;
   ModalRoute<dynamic>? _narrowPanelRoute;
   bool _playerPanelOpen = false;
+  bool _quickPanelOpen = false;
   static const _presentationChannel = MethodChannel(
     'emby_my_client/player_presentation',
   );
@@ -404,7 +418,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           'player',
           'event=pip_mode_changed active=$active',
         );
-        if (active) _backgroundDecision?.cancel();
+        if (active) {
+          _backgroundDecision?.cancel();
+          _closeQuickPanel();
+        }
         setState(() {
           _trickplayPreviewEnabled = !active;
           if (active) _controlsVisible = false;
@@ -860,6 +877,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (playingChanged) {
       unawaited(_pipController.updatePlaying(playback.isPlaying));
     }
+    if (playback.phase == PlaybackPhase.failed) _closeQuickPanel();
     if (startedPlaying) _restartControlsTimer();
     if (startedPlaying) {
       _logPlayerEvent(PlayerDiagnosticEvent.playerPlaybackStarted);
@@ -979,11 +997,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _backgroundDecision?.cancel();
     _sleep.dispose();
     unawaited(_videoParamsSubscription?.cancel());
-    _closeSidePanel?.call();
-    final modal = _narrowPanelRoute;
-    if (mounted && modal != null && modal.isActive) {
-      modal.navigator?.removeRoute(modal);
-    }
+    _closeCurrentPlayerPanel();
     _nextCountdownTimer?.cancel();
     unawaited(_configurePlatformPlayback(ending: true));
     _pipController.dispose();
@@ -1051,6 +1065,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _toggleControls() {
+    if (_quickPanelOpen) return;
     if (_controlsLocked) {
       setState(() => _controlsVisible = !_controlsVisible);
       if (_controlsVisible) _restartControlsTimer();
@@ -1062,6 +1077,12 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _restartControlsTimer() {
     _controlsTimer?.cancel();
+    if (_playerPanelOpen ||
+        _playbackResourcesReleased ||
+        _pipController.isActive ||
+        _error != null) {
+      return;
+    }
     if (_controlsLocked) {
       _controlsTimer = Timer(const Duration(seconds: 3), () {
         if (mounted) setState(() => _controlsVisible = false);
@@ -2172,8 +2193,24 @@ class _PlayerScreenState extends State<PlayerScreen>
         context,
         media: found,
         retry: () => widget.api.findMultipartMedia(found.root, refresh: true),
+        loadStatus: (media, panelIsCurrent) => loadMultipartOptionsData(
+          widget.api,
+          media,
+          isCurrent: () =>
+              panelIsCurrent() &&
+              mounted &&
+              active == _itemSession.id &&
+              !_playbackResourcesReleased,
+        ),
       );
-      if (choice == null || !mounted || active != _itemSession.id) return;
+      if (choice == null ||
+          !mounted ||
+          active != _itemSession.id ||
+          !widget.api.isSessionActive ||
+          widget.api.browseState.authenticationRequired ||
+          widget.api.browseState.offline) {
+        return;
+      }
     } else if (found.isMultipart) {
       choice = MultipartPlaybackChoice(
         MultipartSelection(
@@ -2202,6 +2239,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     final parts = _multipart;
     if (parts == null || _switchingItem) return;
     final active = _itemSession.id;
+    final controller = _playbackController;
+    bool isCurrent() =>
+        mounted &&
+        active == _itemSession.id &&
+        widget.api.isSessionActive &&
+        !_playbackResourcesReleased &&
+        !_switchingItem;
+    bool canPlay() =>
+        isCurrent() &&
+        !widget.api.browseState.authenticationRequired &&
+        !widget.api.browseState.offline;
     MultipartPlaybackChoice? applied;
     await _showPlayerPanel(
       (panelContext) => SizedBox(
@@ -2211,7 +2259,25 @@ class _PlayerScreenState extends State<PlayerScreen>
           initial: parts,
           retry: () =>
               widget.api.findMultipartMedia(_logicalItem, refresh: true),
+          loadStatus: (media, panelIsCurrent) => loadMultipartOptionsData(
+            widget.api,
+            media,
+            isCurrent: () => panelIsCurrent() && isCurrent(),
+          ),
+          playbackUpdates: controller,
+          playingPart: () {
+            final playback = controller?.state;
+            if (!isCurrent() ||
+                playback == null ||
+                playback.phase != PlaybackPhase.ready ||
+                !playback.isPlaying ||
+                playback.isBuffering) {
+              return null;
+            }
+            return (_currentItem.id, playback.position);
+          },
           onPlay: (choice) {
+            if (!canPlay()) return;
             applied = choice;
             _dismissPanel(panelContext);
           },
@@ -2219,7 +2285,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       ),
     );
     final choice = applied;
-    if (choice == null || !mounted || active != _itemSession.id) return;
+    if (choice == null || !canPlay()) return;
     await _switchToItem(
       choice.selection.current,
       choice: choice,
@@ -2260,6 +2326,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     _switchingItem = true;
+    _closeQuickPanel();
     _nextCountdownTimer?.cancel();
     final logical = choice?.selection.media.root ?? item;
     final transferredSubtitle = retainTracks
@@ -2565,7 +2632,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  Future<void> _showPlayerPanel(WidgetBuilder builder) async {
+  Future<void> _showPlayerPanel(
+    WidgetBuilder builder, {
+    bool quick = false,
+  }) async {
     if (_playerPanelOpen || _playbackResourcesReleased) return;
     final size = MediaQuery.sizeOf(context);
     final side =
@@ -2573,6 +2643,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         (size.width >= 900 && size.width > size.height ||
             size.width / size.height >= 1.55);
     _playerPanelOpen = true;
+    _quickPanelOpen = quick;
+    _controlsTimer?.cancel();
+    final itemSession = _itemSession.id;
     try {
       if (!side) {
         await showModalBottomSheet<void>(
@@ -2580,14 +2653,25 @@ class _PlayerScreenState extends State<PlayerScreen>
           backgroundColor: const Color(0xFF171A1C),
           isScrollControlled: true,
           builder: (context) {
-            _narrowPanelRoute = ModalRoute.of(context);
+            final route = ModalRoute.of(context);
+            _narrowPanelRoute = route;
+            if (quick &&
+                (_playbackResourcesReleased ||
+                    _error != null ||
+                    _pipController.isActive ||
+                    _switchingItem ||
+                    _itemSession.id != itemSession)) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (identical(route, _narrowPanelRoute)) _closeQuickPanel();
+              });
+              return const SizedBox.shrink();
+            }
             return builder(context);
           },
         );
         return;
       }
       final done = Completer<void>();
-      _controlsTimer?.cancel();
       setState(() {
         _playerSidePanel = Builder(builder: builder);
         _closeSidePanel = () {
@@ -2607,7 +2691,21 @@ class _PlayerScreenState extends State<PlayerScreen>
       await done.future;
     } finally {
       _playerPanelOpen = false;
+      _quickPanelOpen = false;
       _narrowPanelRoute = null;
+      if (mounted) _restartControlsTimer();
+    }
+  }
+
+  void _closeQuickPanel() {
+    if (_quickPanelOpen) _closeCurrentPlayerPanel();
+  }
+
+  void _closeCurrentPlayerPanel() {
+    _closeSidePanel?.call();
+    final modal = _narrowPanelRoute;
+    if (mounted && modal != null && modal.isActive) {
+      modal.navigator?.removeRoute(modal);
     }
   }
 
@@ -2618,6 +2716,88 @@ class _PlayerScreenState extends State<PlayerScreen>
     } else {
       Navigator.of(context).pop();
     }
+  }
+
+  bool get _supportsOrientation =>
+      _capabilities.platformName == 'android' ||
+      _capabilities.platformName == 'ios';
+
+  Future<void> _showQuickSetting(_QuickPlayerSetting setting) async {
+    if (_error != null || _switchingItem || _playbackController == null) return;
+    final session = _itemSession.id;
+    var selectionAccepted = false;
+    await _showPlayerPanel((panelContext) {
+      ListTile option(String label, bool selected, VoidCallback apply) =>
+          ListTile(
+            title: Text(label),
+            selected: selected,
+            trailing: selected ? const Icon(Icons.check) : null,
+            onTap: () {
+              if (selectionAccepted ||
+                  !mounted ||
+                  !panelContext.mounted ||
+                  !_quickPanelOpen ||
+                  _playbackResourcesReleased ||
+                  _itemSession.id != session ||
+                  _switchingItem ||
+                  _error != null ||
+                  ModalRoute.of(panelContext)?.isCurrent != true) {
+                return;
+              }
+              selectionAccepted = true;
+              _dismissPanel(panelContext);
+              apply();
+            },
+          );
+      final title = switch (setting) {
+        _QuickPlayerSetting.rate => '播放速度',
+        _QuickPlayerSetting.fit => '画面比例',
+        _QuickPlayerSetting.orientation => '屏幕方向',
+      };
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(panelContext).height * .75,
+          ),
+          child: ListView(
+            key: const ValueKey('player-quick-panel'),
+            shrinkWrap: true,
+            children: [
+              ListTile(title: Text(title)),
+              ...switch (setting) {
+                _QuickPlayerSetting.rate => [
+                  for (final rate in _playerRates)
+                    option(
+                      _playerRateLabel(rate),
+                      _sessionPlaybackRate == rate,
+                      () => unawaited(_changePlaybackRate(rate)),
+                    ),
+                ],
+                _QuickPlayerSetting.fit => [
+                  for (final (fit, label, _) in _playerFits)
+                    option(
+                      label,
+                      _settings.videoFit == fit,
+                      () => unawaited(_changeVideoFit(fit)),
+                    ),
+                ],
+                _QuickPlayerSetting.orientation => [
+                  for (final (portrait, label) in const [
+                    (null, '自动方向'),
+                    (true, '竖屏'),
+                    (false, '横屏'),
+                  ])
+                    option(label, _portraitOverride == portrait, () {
+                      setState(() => _portraitOverride = portrait);
+                      _applyOrientation();
+                    }),
+                ],
+              },
+            ],
+          ),
+        ),
+      );
+    }, quick: true);
   }
 
   Future<void> _showOuterQueue() async {
@@ -2681,6 +2861,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _enterPictureInPicture() async {
+    _closeQuickPanel();
     try {
       await _pipController.enter(isPlaying: _playing);
     } catch (error) {
@@ -3030,17 +3211,12 @@ class _PlayerScreenState extends State<PlayerScreen>
           const Text('播放速度'),
           const SizedBox(height: 8),
           SegmentedButton<double>(
-            segments: const [
-              ButtonSegment(value: 0.5, label: Text('0.5×')),
-              ButtonSegment(value: 1, label: Text('1×')),
-              ButtonSegment(value: 1.25, label: Text('1.25×')),
-              ButtonSegment(value: 1.5, label: Text('1.5×')),
-              ButtonSegment(value: 2, label: Text('2×')),
-              ButtonSegment(value: 3, label: Text('3×')),
+            segments: [
+              for (final rate in _playerRates)
+                ButtonSegment(value: rate, label: Text(_playerRateLabel(rate))),
             ],
             emptySelectionAllowed: true,
-            selected:
-                {.5, 1.0, 1.25, 1.5, 2.0, 3.0}.contains(_sessionPlaybackRate)
+            selected: _playerRates.contains(_sessionPlaybackRate)
                 ? {_sessionPlaybackRate}
                 : const {},
             onSelectionChanged: (values) {
@@ -3053,22 +3229,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           const Text('画面模式'),
           const SizedBox(height: 8),
           SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(
-                value: 'contain',
-                icon: Icon(Icons.fit_screen),
-                label: Text('适应'),
-              ),
-              ButtonSegment(
-                value: 'cover',
-                icon: Icon(Icons.crop),
-                label: Text('裁剪'),
-              ),
-              ButtonSegment(
-                value: 'fill',
-                icon: Icon(Icons.aspect_ratio),
-                label: Text('填充'),
-              ),
+            segments: [
+              for (final (fit, label, icon) in _playerFits)
+                ButtonSegment(value: fit, icon: Icon(icon), label: Text(label)),
             ],
             selected: {_settings.videoFit},
             onSelectionChanged: (values) {
@@ -3589,38 +3752,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   ),
                                 ),
                               ),
+                            if (!_controlsLocked && _error == null)
+                              Positioned.fill(child: _buildBottomOverlay()),
                             if (_syncSubtitles != null) _buildSyncStepper(),
-                            if (_showSkipIntro && !_controlsLocked)
-                              Positioned(
-                                right: 22,
-                                bottom: 92,
-                                child: FilledButton.icon(
-                                  onPressed: _skipIntro,
-                                  icon: const Icon(Icons.skip_next),
-                                  label: const Text('跳过片头'),
-                                ),
-                              ),
-                            if (_nextCountdown != null && !_controlsLocked)
-                              _buildNextEpisodeCountdown(),
-                            if (_canSkipCredits && !_controlsLocked)
-                              Positioned(
-                                right: 22,
-                                bottom: 124,
-                                child: OutlinedButton(
-                                  onPressed: () {
-                                    final end = _chapterMarker(
-                                      'creditsend',
-                                    )!.position;
-                                    unawaited(
-                                      _seekAbsolute(
-                                        end,
-                                        source: SeekSource.controls,
-                                      ),
-                                    );
-                                  },
-                                  child: const Text('跳过片尾'),
-                                ),
-                              ),
                             if (_playbackController
                                         ?.state
                                         .subtitleSelectionStatus ==
@@ -3788,71 +3922,116 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Widget _buildNextEpisodeCountdown() {
     final upcoming = _upcomingItem;
-    return Positioned(
-      right: 22,
-      bottom: 88,
-      child: Container(
-        width: 230,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xE6171A1C),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFF3A4447)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _nextCountdown == 0 ? '播完后播放下一项' : '$_nextCountdown 秒后播放下一集',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+    return Container(
+      width: 320,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xE6171A1C),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFF3A4447)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _nextCountdown == 0 ? '播完后播放下一项' : '$_nextCountdown 秒后播放下一集',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          if (upcoming != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 56,
+                    height: 38,
+                    child: EmbyImage(
+                      request: widget.api.imageRequest(upcoming, maxWidth: 240),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      [
+                        upcoming.subtitle,
+                        upcoming.name,
+                      ].where((label) => label.isNotEmpty).join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            if (upcoming != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 56,
-                      height: 38,
-                      child: EmbyImage(
-                        request: widget.api.imageRequest(
-                          upcoming,
-                          maxWidth: 240,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        [
-                          upcoming.subtitle,
-                          upcoming.name,
-                        ].where((label) => label.isNotEmpty).join(' · '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
+          const SizedBox(height: 10),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(onPressed: _cancelAutoNext, child: const Text('取消')),
+              FilledButton(
+                onPressed: () {
+                  _nextCountdownTimer?.cancel();
+                  setState(() => _nextCountdown = null);
+                  unawaited(_playNext());
+                },
+                child: const Text('立即播放'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomOverlay() {
+    final prompts = [
+      if (_showSkipIntro)
+        FilledButton.icon(
+          onPressed: _skipIntro,
+          icon: const Icon(Icons.skip_next),
+          label: const Text('跳过片头'),
+        ),
+      if (_canSkipCredits)
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(backgroundColor: Colors.black87),
+          onPressed: () {
+            final end = _chapterMarker('creditsend')?.position;
+            if (end != null) {
+              unawaited(_seekAbsolute(end, source: SeekSource.controls));
+            }
+          },
+          child: const Text('跳过片尾'),
+        ),
+      if (_nextCountdown != null) _buildNextEpisodeCountdown(),
+    ];
+    return SafeArea(
+      minimum: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (prompts.isNotEmpty)
+            Flexible(
+              child: Align(
+                alignment: Alignment.bottomRight,
+                heightFactor: 1,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Column(
+                    key: const ValueKey('player-timeline-prompts'),
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    spacing: 8,
+                    children: prompts,
+                  ),
                 ),
               ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                TextButton(onPressed: _cancelAutoNext, child: const Text('取消')),
-                const Spacer(),
-                FilledButton(
-                  onPressed: () {
-                    _nextCountdownTimer?.cancel();
-                    setState(() => _nextCountdown = null);
-                    unawaited(_playNext());
-                  },
-                  child: const Text('立即播放'),
-                ),
-              ],
             ),
-          ],
-        ),
+          if (_controlsVisible) _buildBottomControls(),
+        ],
       ),
     );
   }
@@ -4003,20 +4182,17 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Widget _buildControls() {
-    final playback = _playbackController?.state;
     final parts = _multipart;
-    final maxMs = _duration.inMilliseconds
-        .toDouble()
-        .clamp(1.0, double.infinity)
-        .toDouble();
-    final positionMs = _position.inMilliseconds
-        .toDouble()
-        .clamp(0.0, maxMs)
-        .toDouble();
-    final bufferMs = _buffer.inMilliseconds
-        .toDouble()
-        .clamp(positionMs, maxMs)
-        .toDouble();
+    final compactHeader =
+        _videoViewport.width < 560 ||
+        MediaQuery.textScalerOf(context).scale(14) >= 21;
+    Widget headerAction(String label, IconData icon, VoidCallback onPressed) =>
+        compactHeader
+        ? IconButton(tooltip: label, onPressed: onPressed, icon: Icon(icon))
+        : TextButton(
+            onPressed: onPressed,
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          );
     if (_controlsLocked) {
       return ColoredBox(
         color: Colors.transparent,
@@ -4081,30 +4257,24 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                   if (_multipart case final parts?)
-                    TextButton(
-                      onPressed: _showMultipartOptions,
-                      child: Text(
-                        parts.single
-                            ? '单文件'
-                            : 'Part ${parts.index + 1}/${parts.queue.length}',
-                      ),
+                    headerAction(
+                      parts.single
+                          ? '单文件'
+                          : 'Part ${parts.index + 1}/${parts.queue.length}',
+                      Icons.segment,
+                      _showMultipartOptions,
                     ),
                   if (_plan != null)
-                    TextButton(
-                      onPressed: _showRouteDetails,
-                      child: Text(
-                        _plan!.isSourceDirect
-                            ? '源站直连'
-                            : switch (_plan!.method) {
-                                PlayMethod.directPlay => '直接播放',
-                                PlayMethod.directStream => '直接串流',
-                                PlayMethod.transcode => '转码',
-                              },
-                        style: const TextStyle(
-                          color: Color(0xFFD0D5D6),
-                          fontSize: 12,
-                        ),
-                      ),
+                    headerAction(
+                      _plan!.isSourceDirect
+                          ? '源站直连'
+                          : switch (_plan!.method) {
+                              PlayMethod.directPlay => '直接播放',
+                              PlayMethod.directStream => '直接串流',
+                              PlayMethod.transcode => '转码',
+                            },
+                      Icons.info_outline,
+                      _showRouteDetails,
                     ),
                   const SizedBox(width: 8),
                   if (_capabilities.supportsPictureInPicture)
@@ -4193,101 +4363,121 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ],
               ),
             ),
-            Positioned(
-              left: 18,
-              right: 18,
-              bottom: 8,
-              child: Column(
-                children: [
-                  _buildHudActions(),
-                  PlaybackTimeline(
-                    key: const ValueKey('player-timeline'),
-                    duration: _duration,
-                    max: maxMs,
-                    value: positionMs,
-                    secondaryTrackValue: bufferMs,
-                    cacheRuntimeMode: playback?.cacheRuntimeMode,
-                    cacheSnapshot: playback?.cacheSnapshot,
-                    chapters: _partChapters,
-                    onChangeStart: _duration <= Duration.zero
-                        ? null
-                        : (_) {
-                            _invalidateUiSeek();
-                            setState(() {
-                              _seeking = true;
-                              _timelineScrubbing = true;
-                            });
-                          },
-                    onChanged: _duration <= Duration.zero
-                        ? null
-                        : (value) {
-                            setState(
-                              () => _position = Duration(
-                                milliseconds: value.round(),
-                              ),
-                            );
-                          },
-                    onChangeEnd: _duration <= Duration.zero
-                        ? null
-                        : (value) async {
-                            final target = Duration(
-                              milliseconds: value.round(),
-                            );
-                            if (mounted) {
-                              setState(() {
-                                _seeking = false;
-                                _timelineScrubbing = false;
-                              });
-                            }
-                            await _seekAbsolute(
-                              target,
-                              source: SeekSource.progressBar,
-                            );
-                          },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Row(
-                      children: [
-                        Text(
-                          _formatDuration(_position),
-                          style: _timelineTimeStyle,
-                        ),
-                        const Spacer(),
-                        if (_videoViewport.width >= 580) ...[
-                          Text(
-                            _clock(DateTime.now()),
-                            style: _timelineTimeStyle,
-                          ),
-                          if (_duration > _position)
-                            Text(
-                              ' · ${_clock(DateTime.now().add(Duration(milliseconds: ((_duration - _position).inMilliseconds / _sessionPlaybackRate).round())))} 结束',
-                              style: _timelineTimeStyle,
-                            ),
-                          const Spacer(),
-                        ],
-                        GestureDetector(
-                          onTap: () => setState(
-                            () => _showRemainingTime = !_showRemainingTime,
-                          ),
-                          child: Text(
-                            _duration <= Duration.zero
-                                ? '时长未知'
-                                : _showRemainingTime
-                                ? '-${_formatDuration(_duration - _position)}'
-                                : _formatDuration(_duration),
-                            style: _timelineTimeStyle,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildBottomControls() {
+    final playback = _playbackController?.state;
+    final maxMs = _duration.inMilliseconds.toDouble().clamp(
+      1.0,
+      double.infinity,
+    );
+    final positionMs = _position.inMilliseconds.toDouble().clamp(0.0, maxMs);
+    final bufferMs = _buffer.inMilliseconds.toDouble().clamp(positionMs, maxMs);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildHudActions(),
+        PlaybackTimeline(
+          key: const ValueKey('player-timeline'),
+          duration: _duration,
+          max: maxMs,
+          value: positionMs,
+          secondaryTrackValue: bufferMs,
+          cacheRuntimeMode: playback?.cacheRuntimeMode,
+          cacheSnapshot: playback?.cacheSnapshot,
+          chapters: _partChapters,
+          onChangeStart: _duration <= Duration.zero
+              ? null
+              : (_) {
+                  _invalidateUiSeek();
+                  setState(() {
+                    _seeking = true;
+                    _timelineScrubbing = true;
+                  });
+                },
+          onChanged: _duration <= Duration.zero
+              ? null
+              : (value) {
+                  setState(
+                    () => _position = Duration(milliseconds: value.round()),
+                  );
+                },
+          onChangeEnd: _duration <= Duration.zero
+              ? null
+              : (value) async {
+                  final target = Duration(milliseconds: value.round());
+                  if (mounted) {
+                    setState(() {
+                      _seeking = false;
+                      _timelineScrubbing = false;
+                    });
+                  }
+                  await _seekAbsolute(target, source: SeekSource.progressBar);
+                },
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  _formatDuration(_position),
+                  style: _timelineTimeStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_videoViewport.width >= 580)
+                Expanded(flex: 3, child: _buildPlaybackClock())
+              else
+                const Spacer(),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: GestureDetector(
+                    onTap: () => setState(
+                      () => _showRemainingTime = !_showRemainingTime,
+                    ),
+                    child: Text(
+                      _duration <= Duration.zero
+                          ? '时长未知'
+                          : _showRemainingTime
+                          ? '-${_formatDuration(_duration - _position)}'
+                          : _formatDuration(_duration),
+                      style: _timelineTimeStyle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlaybackClock() {
+    final now = DateTime.now();
+    final timeLeft = _duration - _position;
+    final endsAt = now.add(
+      Duration(
+        milliseconds: (timeLeft.inMilliseconds / _sessionPlaybackRate).round(),
+      ),
+    );
+    return Text(
+      timeLeft > Duration.zero
+          ? '${_clock(now)} · ${_clock(endsAt)} 结束'
+          : _clock(now),
+      style: _timelineTimeStyle,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     );
   }
 
@@ -4296,13 +4486,19 @@ class _PlayerScreenState extends State<PlayerScreen>
   );
 
   Widget _buildHudActions() {
-    Widget chip(IconData icon, String label, VoidCallback onPressed) =>
-        ActionChip(
-          avatar: Icon(icon, size: 16),
-          label: Text(label),
-          onPressed: onPressed,
-        );
+    Widget chip(
+      IconData icon,
+      String label,
+      VoidCallback onPressed, {
+      Key? key,
+    }) => ActionChip(
+      key: key,
+      avatar: Icon(icon, size: 16),
+      label: Text(label),
+      onPressed: onPressed,
+    );
     return SingleChildScrollView(
+      key: const PageStorageKey('player-hud-actions'),
       scrollDirection: Axis.horizontal,
       child: Row(
         spacing: 6,
@@ -4313,8 +4509,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             chip(Icons.playlist_play, '选集', _showOuterQueue),
           chip(
             Icons.speed,
-            '${_sessionPlaybackRate.toStringAsFixed(1)}×',
-            () => _showPlaybackOptions(initialTab: 4),
+            _playerRateLabel(_sessionPlaybackRate),
+            () => _showQuickSetting(_QuickPlayerSetting.rate),
+            key: const ValueKey('player-quick-rate'),
           ),
           chip(
             Icons.subtitles_outlined,
@@ -4329,24 +4526,14 @@ class _PlayerScreenState extends State<PlayerScreen>
           chip(
             Icons.aspect_ratio,
             '比例',
-            () => _showPlaybackOptions(initialTab: 4),
+            () => _showQuickSetting(_QuickPlayerSetting.fit),
+            key: const ValueKey('player-quick-fit'),
           ),
-          if (_capabilities.platformName == 'android' ||
-              _capabilities.platformName == 'ios')
-            PopupMenuButton<int>(
-              tooltip: '屏幕方向',
-              onSelected: (choice) {
-                setState(
-                  () => _portraitOverride = choice == 0 ? null : choice == 1,
-                );
-                _applyOrientation();
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 0, child: Text('自动方向')),
-                PopupMenuItem(value: 1, child: Text('竖屏')),
-                PopupMenuItem(value: 2, child: Text('横屏')),
-              ],
-              child: const Chip(label: Text('方向')),
+          if (_supportsOrientation)
+            chip(
+              Icons.screen_rotation_outlined,
+              '方向',
+              () => _showQuickSetting(_QuickPlayerSetting.orientation),
             ),
           if (_viewport.isZoomed)
             chip(Icons.zoom_out, '还原 1.0×', () => setState(_viewport.reset)),

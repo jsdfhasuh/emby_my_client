@@ -5,6 +5,7 @@ import '../downloads/download_service.dart';
 import '../models/emby_models.dart';
 import '../playback/multipart_media.dart';
 import '../playback/playback_queue.dart';
+import 'multipart_playback_options_data.dart';
 import 'offline_playback_entry.dart';
 import 'player_screen.dart';
 import 'widgets/multipart_options.dart';
@@ -48,6 +49,7 @@ Future<void> openMediaPlayback(
   PlaybackQueue? queue,
   MultipartMedia? media,
   MultipartSelection? initialMultipart,
+  MultipartStatusLoader? loadMultipartStatus,
   bool hasDetails = false,
   Duration? start,
   String? mediaSourceId,
@@ -95,13 +97,17 @@ Future<void> openMediaPlayback(
   }
   MultipartPlaybackChoice? choice;
   if (discovered.isMultipart) {
-    final resume = await _multipartResume(api, discovered);
-    if (!context.mounted || !api.isSessionActive) return;
     choice = await showMultipartOptions(
       context,
       media: discovered,
       initial: initialMultipart,
-      resume: resume,
+      loadStatus:
+          loadMultipartStatus ??
+          (media, isCurrent) => loadMultipartOptionsData(
+            api,
+            media,
+            isCurrent: () => context.mounted && isCurrent(),
+          ),
       retry: () => api.findMultipartMedia(discovered.root, refresh: true),
     );
     if (choice == null || !context.mounted || !api.isSessionActive) return;
@@ -118,11 +124,36 @@ Future<void> openMediaPlayback(
     );
     if (cached || !context.mounted || !api.isSessionActive) return;
   }
+  if (api.browseState.authenticationRequired || api.browseState.offline) {
+    if (beforeOpen != null) return;
+    await openCachedPlayback(
+      context,
+      api: api,
+      downloads: downloads,
+      item: item,
+    );
+    return;
+  }
   final root = choice?.selection.media.root ?? discovered.root;
   final outer = queue ?? await episodePlaybackQueue(api, root);
   if (!context.mounted || !api.isSessionActive) return;
+  if (api.browseState.authenticationRequired || api.browseState.offline) {
+    if (beforeOpen != null) return;
+    await openCachedPlayback(
+      context,
+      api: api,
+      downloads: downloads,
+      item: item,
+    );
+    return;
+  }
   await beforeOpen?.call();
-  if (!context.mounted || !api.isSessionActive) return;
+  if (!context.mounted ||
+      !api.isSessionActive ||
+      api.browseState.authenticationRequired ||
+      api.browseState.offline) {
+    return;
+  }
   await Navigator.of(context).push(
     MaterialPageRoute(
       builder: (_) => PlayerScreen(
@@ -141,87 +172,4 @@ Future<void> openMediaPlayback(
       ),
     ),
   );
-}
-
-Future<MultipartPlaybackChoice?> _multipartResume(
-  EmbyApi api,
-  MultipartMedia media,
-) async {
-  final last = await api.multipartHistory.get(media.root.id);
-  final selection = last?.resolve(media);
-  if (selection == null || last == null) return null;
-  final allowed = media.sourcesFor(selection.current);
-  MultipartPlaybackChoice? verifiedChoice(
-    Duration? position,
-    EmbyItem detail, {
-    required bool local,
-  }) {
-    if (position == null || position <= Duration.zero || !detail.canPlay) {
-      return null;
-    }
-    final variants = allowed.filter(detail.mediaSources);
-    final source = variants
-        .where((entry) => entry.id == last.sourceId)
-        .firstOrNull;
-    if (last.sourceId != null && source == null) return null;
-    final duration = allowed.durationOf(source ?? variants.firstOrNull);
-    if (duration <= Duration.zero || position >= duration) return null;
-    return MultipartPlaybackChoice(
-      selection,
-      sourceId: last.sourceId,
-      start: position,
-      localResume: local,
-    );
-  }
-
-  try {
-    final server = await api.getMultipartUserData(media);
-    final reported = server[selection.current.id];
-    final current =
-        reported == null ||
-            (last.sourceId != null && reported.mediaSources.isEmpty)
-        ? await api.getItem(selection.current.id)
-        : reported;
-    if (current.id != selection.current.id ||
-        !current.canPlay ||
-        (last.sourceId != null &&
-            !allowed
-                .filter(current.mediaSources)
-                .any((source) => source.id == last.sourceId))) {
-      await api.multipartHistory.remove(media.root.id);
-      return null;
-    }
-    final userData = current.userData;
-    final date = userData.lastPlayedDate;
-    final position = current.resumePosition;
-    final local = verifiedChoice(last.localPosition, current, local: true);
-    // A shared marker or a newer position for another file cannot be applied
-    // to the physical time axis recorded by this selection.
-    final uncertain =
-        date == null ||
-        position <= Duration.zero ||
-        userData.isPlayed ||
-        server.length != media.parts.length ||
-        server.values.any(
-          (other) =>
-              other.id != current.id &&
-              (other.resumePosition > Duration.zero &&
-                  (other.userData.lastPlayedDate == null ||
-                      !other.userData.lastPlayedDate!.isBefore(date))),
-        );
-    final lastLocalUpdate = last.lastLocalUpdate;
-    if (uncertain ||
-        (local != null &&
-            lastLocalUpdate != null &&
-            !date.isAfter(lastLocalUpdate))) {
-      return local;
-    }
-    return verifiedChoice(position, current, local: false) ?? local;
-  } on EmbyApiException catch (error) {
-    if (error.statusCode == 404 || error.isAuthenticationFailure) {
-      await api.multipartHistory.remove(media.root.id);
-      return null;
-    }
-    return verifiedChoice(last.localPosition, selection.current, local: true);
-  }
 }

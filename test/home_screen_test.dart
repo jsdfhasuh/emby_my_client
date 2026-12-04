@@ -1,12 +1,24 @@
 import 'package:dio/dio.dart';
 import 'package:emby_my_client/data/emby_api.dart';
+import 'package:emby_my_client/images/emby_image_request.dart';
 import 'package:emby_my_client/models/emby_models.dart';
+import 'package:emby_my_client/playback/cache/playback_cache_storage.dart';
+import 'package:emby_my_client/playback/cache/playback_cache_storage_scope.dart';
+import 'package:emby_my_client/playback/playback_settings_repository.dart';
+import 'package:emby_my_client/playback/playback_settings_scope.dart';
 import 'package:emby_my_client/ui/home_screen.dart';
 import 'package:emby_my_client/ui/photos/photo_viewer_screen.dart';
+import 'package:emby_my_client/ui/player_playback_backend.dart';
+import 'package:emby_my_client/ui/player_screen.dart';
 import 'package:emby_my_client/ui/widgets/media_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'shared_preferences_async_test_backend.dart';
+import 'support/route_playback_engine.dart';
 
 void main() {
   test(
@@ -283,6 +295,136 @@ void main() {
     expect(find.byType(PhotoViewerScreen), findsOneWidget);
   });
 
+  for (final type in ['Movie', 'Episode']) {
+    testWidgets('spotlight plays a regular $type directly', (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final preferences = SharedPreferencesAsyncTestBackend.install();
+      addTearDown(preferences.restore);
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final messenger = tester.binding.defaultBinaryMessenger;
+      for (final channel in [
+        SystemChannels.platform,
+        const MethodChannel('emby_my_client/picture_in_picture'),
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+
+      const id = 'spotlight-item';
+      Map<String, dynamic> source(String id) => {
+        'Id': 'source-$id',
+        'ItemId': id,
+        'Path': '/fixture/$id.webm',
+        'Protocol': 'File',
+        'Container': 'webm',
+        'SupportsDirectPlay': true,
+        'SupportsDirectStream': true,
+        'DirectStreamUrl': '/Videos/$id/stream.webm',
+        'RunTimeTicks': 24000000000,
+      };
+      Map<String, dynamic> entry(String id) => {
+        'Id': id,
+        'Name': id,
+        'Type': type,
+        'PartCount': 1,
+        'BackdropImageTags': ['backdrop-$id'],
+        'RunTimeTicks': 24000000000,
+        'MediaSources': [source(id)],
+      };
+      final requests = <String>[];
+      final api = _api((options, handler) {
+        final path = options.path;
+        final isItemPath = path.contains('/Items/$id');
+        final Object response;
+        if (path.endsWith('/Views')) {
+          response = [_views.first];
+        } else if (path.endsWith('/Items/Latest')) {
+          response = [entry(id)];
+        } else if (isItemPath && path.endsWith('/PlaybackInfo')) {
+          requests.add(id);
+          response = {
+            'PlaySessionId': 'session-$id',
+            'MediaSources': [source(id)],
+          };
+        } else if (isItemPath) {
+          response = entry(id);
+        } else {
+          response = {'Items': const []};
+        }
+        handler.resolve(_response(options, data: response));
+      }, withArtwork: false);
+      final engines = <RoutePlaybackEngine>[];
+      final settings = PlaybackSettingsRepository();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 4));
+        final disposeApi = api.dispose();
+        final disposeSettings = settings.dispose();
+        await tester.pump();
+        await Future.wait([disposeApi, disposeSettings]);
+      });
+      await tester.pumpWidget(
+        PlayerPlaybackBackendScope(
+          create: () {
+            final engine = RoutePlaybackEngine();
+            engines.add(engine);
+            return PlayerPlaybackBackend(
+              engine: engine,
+              buildVideo: (_) => const ColoredBox(color: Colors.black),
+            );
+          },
+          child: PlaybackSettingsRepositoryScope(
+            repository: settings,
+            child: PlaybackCacheStorageScope(
+              storage: PlatformPlaybackCacheStorage(),
+              child: MaterialApp(
+                home: Scaffold(body: HomeScreen(api: api)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final action = find.byKey(const ValueKey('home-spotlight-primary'));
+      await tester.tap(action);
+      for (var frame = 0; frame < 40 && requests.lastOrNull != id; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      for (
+        var frame = 0;
+        frame < 40 && engines.lastOrNull?.openedUri == null;
+        frame++
+      ) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        tester.widget<PlayerScreen>(find.byType(PlayerScreen)).item.id,
+        id,
+      );
+      expect(engines.last.openedUri!.path, contains('/Videos/$id/'));
+      expect(requests, [id]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('player-back')).hitTestable());
+      for (
+        var frame = 0;
+        frame < 80 && find.byType(PlayerScreen).evaluate().isNotEmpty;
+        frame++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(PlayerScreen), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('returning from a home photo preserves position without reload', (
     tester,
   ) async {
@@ -392,11 +534,25 @@ void main() {
 
 EmbyApi _api(
   void Function(RequestOptions options, RequestInterceptorHandler handler)
-  onRequest,
-) {
+  onRequest, {
+  bool withArtwork = true,
+}) {
   final dio = Dio();
   dio.interceptors.add(InterceptorsWrapper(onRequest: onRequest));
-  return EmbyApi(_session, dio: dio);
+  return withArtwork ? EmbyApi(_session, dio: dio) : _NoArtworkApi(dio);
+}
+
+class _NoArtworkApi extends EmbyApi {
+  _NoArtworkApi(Dio dio) : super(_session, dio: dio);
+
+  @override
+  EmbyImageRequest? imageRequest(
+    EmbyItem item, {
+    String type = 'Primary',
+    int maxWidth = 600,
+    int? maxHeight,
+    int quality = 90,
+  }) => null;
 }
 
 Response<dynamic> _response(RequestOptions options, {required dynamic data}) =>

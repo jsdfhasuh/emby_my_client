@@ -11,23 +11,39 @@ const defaultLibrarySortPreference = LibrarySortPreference(
   sortOrder: LibrarySortOrder.ascending,
 );
 
+enum LibraryViewDensity { auto, poster, landscape, compact, details }
+
 class LibrarySortPreference {
   const LibrarySortPreference({
     required this.sortBy,
     required this.sortOrder,
     this.scope = LibraryBrowseScope.media,
+    this.density = LibraryViewDensity.auto,
   });
 
   final LibrarySortBy sortBy;
   final LibrarySortOrder sortOrder;
   final LibraryBrowseScope scope;
+  final LibraryViewDensity density;
 
   bool get isDefault => this == defaultLibrarySortPreference;
+
+  LibraryBrowseState get browseState =>
+      LibraryBrowseState(scope: scope, sortBy: sortBy, sortOrder: sortOrder);
+
+  LibrarySortPreference copyWith({LibraryViewDensity? density}) =>
+      LibrarySortPreference(
+        sortBy: sortBy,
+        sortOrder: sortOrder,
+        scope: scope,
+        density: density ?? this.density,
+      );
 
   Map<String, String> toJson() => {
     'sortBy': sortBy.name,
     'sortOrder': sortOrder.name,
     'scope': scope.name,
+    'density': density.name,
   };
 
   static LibrarySortPreference? fromJson(Object? value) {
@@ -44,6 +60,11 @@ class LibrarySortPreference {
       sortBy: sortBy,
       sortOrder: sortOrder,
       scope: scope ?? LibraryBrowseScope.media,
+      density:
+          LibraryViewDensity.values
+              .where((candidate) => candidate.name == value['density'])
+              .firstOrNull ??
+          LibraryViewDensity.auto,
     );
   }
 
@@ -53,10 +74,11 @@ class LibrarySortPreference {
       other is LibrarySortPreference &&
           sortBy == other.sortBy &&
           sortOrder == other.sortOrder &&
-          scope == other.scope;
+          scope == other.scope &&
+          density == other.density;
 
   @override
-  int get hashCode => Object.hash(sortBy, sortOrder, scope);
+  int get hashCode => Object.hash(sortBy, sortOrder, scope, density);
 }
 
 LibrarySortBy? _sortByFromName(Object? value) {
@@ -82,6 +104,18 @@ abstract interface class LibrarySortPreferenceStore {
     ServerScope scope,
     String libraryId,
     LibrarySortPreference preference,
+  );
+
+  Future<void> updateSort(
+    ServerScope scope,
+    String libraryId,
+    LibrarySortPreference preference,
+  );
+
+  Future<void> updateDensity(
+    ServerScope scope,
+    String libraryId,
+    LibraryViewDensity density,
   );
 
   Future<void> clearLibrary(ServerScope scope, String libraryId);
@@ -124,6 +158,10 @@ class SharedPreferencesLibrarySortPreferenceStore
     if (normalizedId.isEmpty) return Future.value(null);
     return _queue.enqueue(scope, () async {
       final values = await _read(scope);
+      final legacyKey = _legacyDensityKey(scope);
+      if (await _preferences.containsKey(legacyKey)) {
+        await _preferences.remove(legacyKey);
+      }
       return values[normalizedId];
     });
   }
@@ -133,6 +171,34 @@ class SharedPreferencesLibrarySortPreferenceStore
     ServerScope scope,
     String libraryId,
     LibrarySortPreference preference,
+  ) => _update(scope, libraryId, (_) => preference);
+
+  @override
+  Future<void> updateSort(
+    ServerScope scope,
+    String libraryId,
+    LibrarySortPreference preference,
+  ) => _update(
+    scope,
+    libraryId,
+    (current) => preference.copyWith(density: current.density),
+  );
+
+  @override
+  Future<void> updateDensity(
+    ServerScope scope,
+    String libraryId,
+    LibraryViewDensity density,
+  ) => _update(
+    scope,
+    libraryId,
+    (current) => current.copyWith(density: density),
+  );
+
+  Future<void> _update(
+    ServerScope scope,
+    String libraryId,
+    LibrarySortPreference Function(LibrarySortPreference current) update,
   ) {
     final normalizedId = libraryId.trim();
     if (normalizedId.isEmpty) {
@@ -142,6 +208,9 @@ class SharedPreferencesLibrarySortPreferenceStore
     }
     return _queue.enqueue(scope, () async {
       final values = await _read(scope);
+      final preference = update(
+        values[normalizedId] ?? defaultLibrarySortPreference,
+      );
       if (preference.isDefault) {
         values.remove(normalizedId);
       } else {
@@ -165,7 +234,10 @@ class SharedPreferencesLibrarySortPreferenceStore
 
   @override
   Future<void> clear(ServerScope scope) => _queue.enqueue(scope, () async {
-    await _preferences.remove(_key(scope));
+    await Future.wait([
+      _preferences.remove(_key(scope)),
+      _preferences.remove(_legacyDensityKey(scope)),
+    ]);
   });
 
   Future<Map<String, LibrarySortPreference>> _read(ServerScope scope) async {
@@ -204,6 +276,9 @@ class SharedPreferencesLibrarySortPreferenceStore
 
   String _key(ServerScope scope) =>
       'library.${scope.databaseKey}.sort_preferences.v1';
+
+  String _legacyDensityKey(ServerScope scope) =>
+      'library.${scope.databaseKey}.density';
 }
 
 class MemoryLibrarySortPreferenceStore implements LibrarySortPreferenceStore {
@@ -222,6 +297,34 @@ class MemoryLibrarySortPreferenceStore implements LibrarySortPreferenceStore {
     ServerScope scope,
     String libraryId,
     LibrarySortPreference preference,
+  ) => _update(scope, libraryId, (_) => preference);
+
+  @override
+  Future<void> updateSort(
+    ServerScope scope,
+    String libraryId,
+    LibrarySortPreference preference,
+  ) => _update(
+    scope,
+    libraryId,
+    (current) => preference.copyWith(density: current.density),
+  );
+
+  @override
+  Future<void> updateDensity(
+    ServerScope scope,
+    String libraryId,
+    LibraryViewDensity density,
+  ) => _update(
+    scope,
+    libraryId,
+    (current) => current.copyWith(density: density),
+  );
+
+  Future<void> _update(
+    ServerScope scope,
+    String libraryId,
+    LibrarySortPreference Function(LibrarySortPreference current) update,
   ) {
     final normalizedId = libraryId.trim();
     if (normalizedId.isEmpty) {
@@ -231,6 +334,9 @@ class MemoryLibrarySortPreferenceStore implements LibrarySortPreferenceStore {
     }
     return _queue.enqueue(scope, () async {
       final values = _values.putIfAbsent(scope, () => {});
+      final preference = update(
+        values[normalizedId] ?? defaultLibrarySortPreference,
+      );
       if (preference.isDefault) {
         values.remove(normalizedId);
       } else {

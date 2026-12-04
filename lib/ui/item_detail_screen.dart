@@ -22,6 +22,7 @@ import 'person_detail_screen.dart';
 import 'player_screen.dart';
 import 'media_playback_launcher.dart';
 import 'media_quick_actions.dart';
+import 'multipart_playback_options_data.dart';
 import 'widgets/offline_browse_banner.dart';
 import 'widgets/media_widgets.dart';
 import 'widgets/media_skeleton.dart';
@@ -61,6 +62,8 @@ class ItemDetailScreen extends StatefulWidget {
 class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   EmbyItem? _item;
   MultipartMedia? _multipartMedia;
+  MultipartOptionsData? _multipartStatus;
+  Future<MultipartOptionsData?>? _multipartStatusForNextPanel;
   bool _launchingPlayback = false;
   List<EmbyItem> _seasons = const [];
   List<EmbyItem> _episodes = const [];
@@ -229,9 +232,27 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   }
 
   Future<void> _loadMultipart(EmbyItem item, int generation) async {
-    final media = await widget.api.findMultipartMedia(item, hasDetails: true);
-    if (mounted && generation == _episodesGeneration) {
-      setState(() => _multipartMedia = media);
+    final api = widget.api;
+    bool isCurrent() =>
+        mounted &&
+        identical(widget.api, api) &&
+        generation == _episodesGeneration &&
+        _item?.id == item.id &&
+        api.isSessionActive;
+    final media = await api.findMultipartMedia(item, hasDetails: true);
+    if (!isCurrent()) return;
+    final status = media.isMultipart
+        ? loadMultipartOptionsData(api, media, isCurrent: isCurrent)
+        : null;
+    setState(() {
+      _multipartMedia = media;
+      _multipartStatus = null;
+      _multipartStatusForNextPanel = status;
+    });
+    if (status == null) return;
+    final data = await status;
+    if (data != null && isCurrent() && identical(_multipartMedia, media)) {
+      setState(() => _multipartStatus = data);
     }
   }
 
@@ -280,6 +301,12 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
             currentSeasonId: _seasonId,
           )
         : null;
+    final media = _multipartMedia?.root.id == item.id ? _multipartMedia : null;
+    final prefetchedStatus = media == null
+        ? null
+        : _multipartStatusForNextPanel;
+    if (prefetchedStatus != null) _multipartStatusForNextPanel = null;
+    final api = widget.api;
     try {
       await openMediaPlayback(
         context,
@@ -287,7 +314,17 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
         downloads: widget.downloads,
         item: item,
         queue: queue,
-        media: _multipartMedia?.root.id == item.id ? _multipartMedia : null,
+        media: media,
+        loadMultipartStatus: prefetchedStatus == null
+            ? null
+            : (current, isCurrent) => identical(current, media)
+                  ? prefetchedStatus
+                  : loadMultipartOptionsData(
+                      api,
+                      current,
+                      isCurrent: () =>
+                          mounted && identical(widget.api, api) && isCurrent(),
+                    ),
         hasDetails: _item?.id == item.id,
         initialMultipart: selection,
         start: start,
@@ -548,7 +585,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
 
     return Scaffold(
       bottomNavigationBar: OfflineBrowseBanner(api: widget.api, onRetry: _load),
-      appBar: navigationActions == null
+      appBar: navigationActions == null || !usesWideHomeNavigation(context)
           ? AppBar(
               title: Text(
                 item.name,
@@ -686,36 +723,42 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   }) {
     final heroHeight = _heroHeight(context);
     final technical = technicalPresentationForItem(item);
+    final navigationActions = widget.navigationActions;
+    final wide = navigationActions != null && usesWideHomeNavigation(context);
+    final hero = Stack(
+      fit: StackFit.expand,
+      children: [
+        DetailHeroArtwork(backdrop: backdrop, primary: poster),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x22000000), Color(0x990D1012), Color(0xFF0D1012)],
+              stops: [0, 0.7, 1],
+            ),
+          ),
+        ),
+      ],
+    );
 
     return Scaffold(
+      appBar: wide
+          ? LargeScreenPageChrome(
+              title: item.name,
+              navigationActions: navigationActions,
+            )
+          : null,
       bottomNavigationBar: OfflineBrowseBanner(api: widget.api, onRetry: _load),
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            pinned: true,
+            automaticallyImplyLeading: !wide,
+            primary: !wide,
+            toolbarHeight: wide ? 0 : kToolbarHeight,
+            pinned: !wide,
             expandedHeight: heroHeight,
-            flexibleSpace: FlexibleSpaceBar(
-              background: Stack(
-                fit: StackFit.expand,
-                children: [
-                  DetailHeroArtwork(backdrop: backdrop, primary: poster),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0x22000000),
-                          Color(0x990D1012),
-                          Color(0xFF0D1012),
-                        ],
-                        stops: [0, 0.7, 1],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            flexibleSpace: FlexibleSpaceBar(background: hero),
           ),
           SliverToBoxAdapter(
             child: Padding(
@@ -989,15 +1032,18 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   );
 
   Iterable<Widget> _relatedSections(EmbyItem item) sync* {
-    if (_multipartMedia case final media?
-        when media.isMultipart && !media.incomplete) {
+    if (_multipartMedia case final media? when media.isMultipart) {
       yield const SizedBox(height: 22);
       yield Text('分段', style: Theme.of(context).textTheme.titleLarge);
+      final status = _multipartStatus;
+      final message = status?.message ?? (status == null ? '正在获取观看状态…' : null);
+      if (message != null) yield Text(message);
       for (final (index, file) in media.parts.indexed) {
         final sources = media.sourcesFor(file);
         final duration = sources.durationOf(
           sources.filter(file.mediaSources).firstOrNull,
         );
+        final label = status?.labelFor(file);
         yield ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.movie_outlined),
@@ -1006,19 +1052,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: const Text('观看状态未确认'),
-          trailing: Text(
-            duration == Duration.zero
-                ? '时长未知'
-                : '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
-          ),
+          subtitle: label == null ? null : Text(label),
+          trailing: Text(multipartDurationLabel(duration)),
           onTap: () => _play(
             item,
             selection: MultipartSelection(
               media: media,
-              mode: MultipartMode.all,
-              queue: media.parts,
-              index: index,
+              mode: media.incomplete ? MultipartMode.single : MultipartMode.all,
+              queue: media.incomplete ? [file] : media.parts,
+              index: media.incomplete ? 0 : index,
             ),
           ),
         );
@@ -1423,9 +1465,12 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
           ),
         ),
         if (hasParts && widget.downloads?.taskForItem(item.id) == null)
-          const Tooltip(
-            message: '暂不支持分段媒体整组下载',
-            child: Icon(Icons.download_for_offline_outlined),
+          IconButton.filledTonal(
+            tooltip: '下载分段媒体',
+            icon: const Icon(Icons.download_for_offline_outlined),
+            onPressed: () => ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('暂不支持分段媒体整组离线下载'))),
           )
         else
           _buildDownloadAction(item, filled: true),

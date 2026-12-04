@@ -17,13 +17,46 @@ void main() {
     expect((await store.load(_firstScope)).showPhotos, isTrue);
     await store.save(
       _firstScope,
-      const LibraryCategorySettings(showMovies: true, showFolders: false),
+      const LibraryCategorySettings(
+        showMovies: true,
+        showFolders: false,
+        showHomeSpotlight: false,
+      ),
     );
 
     expect((await store.load(_firstScope)).showMovies, isTrue);
     expect((await store.load(_firstScope)).showFolders, isFalse);
+    expect((await store.load(_firstScope)).showHomeSpotlight, isFalse);
     expect(await store.load(_secondScope), const LibraryCategorySettings());
   });
+
+  test(
+    'legacy spotlight key is read, written and cleared by account',
+    () async {
+      final firstKey = 'home.${_firstScope.databaseKey}.spotlight';
+      final secondKey = 'home.${_secondScope.databaseKey}.spotlight';
+      final backend = SharedPreferencesAsyncTestBackend.install(
+        initialValues: {firstKey: false, secondKey: false},
+      );
+      addTearDown(backend.restore);
+      final store = SharedPreferencesLibraryCategorySettingsStore(
+        preferences: backend.preferences,
+      );
+
+      final first = await store.load(_firstScope);
+      expect(first.showHomeSpotlight, isFalse);
+      final restored = first.copyWith(showHomeSpotlight: true);
+      await store.save(_firstScope, restored);
+      expect(await backend.preferences.getBool(firstKey), isTrue);
+      expect(await store.load(_firstScope), restored);
+
+      await store.clear(_firstScope);
+      expect(await backend.preferences.getBool(firstKey), isNull);
+      expect((await store.load(_firstScope)).showHomeSpotlight, isTrue);
+      expect((await store.load(_secondScope)).showHomeSpotlight, isFalse);
+      expect(await backend.preferences.getBool(secondKey), isFalse);
+    },
+  );
 
   test(
     'missing legacy photos key defaults to visible and remains clearable',
@@ -137,8 +170,10 @@ void main() {
       ),
     );
 
-    await tester.scrollUntilVisible(find.text('删除此账户数据'), 300);
-    await tester.tap(find.text('删除此账户数据'));
+    final deletion = find.text('删除此账户数据').hitTestable();
+    await tester.scrollUntilVisible(deletion, 300);
+    await tester.pumpAndSettle();
+    await tester.tap(deletion);
     await tester.pumpAndSettle();
     expect(find.text('删除此账户数据？'), findsOneWidget);
     expect(find.textContaining('tester'), findsOneWidget);
@@ -147,8 +182,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleteCalls, 0);
 
-    await tester.scrollUntilVisible(find.text('删除此账户数据'), 300);
-    await tester.tap(find.text('删除此账户数据'));
+    await tester.scrollUntilVisible(deletion, 300);
+    await tester.pumpAndSettle();
+    await tester.tap(deletion);
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除并退出'));
     await tester.pumpAndSettle();

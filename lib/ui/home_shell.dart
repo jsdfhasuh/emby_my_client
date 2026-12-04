@@ -49,6 +49,8 @@ class _HomeShellState extends State<HomeShell> {
         showSearch: () => _showShellTab(2),
         openSettings: _openSettingsFromRoute,
         openAccount: _openAccountFromRoute,
+        openDownloads: _openDownloads,
+        canOpenDownloads: () => widget.controller.downloads != null,
         openGenre: _openGenre,
         openGenreRequest: _openGenreRequest,
       );
@@ -131,11 +133,13 @@ class _HomeShellState extends State<HomeShell> {
             facet: facet,
             downloads: widget.controller.downloads,
             categorySettings: widget.controller.libraryCategorySettings,
+            sortPreferenceStore: widget.controller.librarySortPreferenceStore,
             libraryScanService: widget.controller.libraryScanService,
             navigationActions: _navigationActions,
             platformCapabilities: request.platformCapabilities,
             profile: origin.profile,
             libraryRoot: origin.rootView,
+            viewSession: origin.viewSession,
           ),
         ),
       );
@@ -185,6 +189,17 @@ class _HomeShellState extends State<HomeShell> {
     Navigator.of(context).popUntil((route) => route.isFirst);
     await Future<void>.delayed(Duration.zero);
     if (mounted) await _handleAccountAction('settings');
+  }
+
+  Future<void> _openDownloads() async {
+    final downloads = widget.controller.downloads;
+    if (downloads == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            DownloadsScreen(api: widget.controller.api, downloads: downloads),
+      ),
+    );
   }
 
   Future<void> _openAccountFromRoute() async {
@@ -368,6 +383,8 @@ class _HomeShellState extends State<HomeShell> {
         api: api,
         downloads: downloads,
         categorySettings: widget.controller.libraryCategorySettings,
+        onCategorySettingsChanged:
+            widget.controller.updateLibraryCategorySettings,
         sortPreferenceStore: widget.controller.librarySortPreferenceStore,
         libraryScanService: widget.controller.libraryScanService,
         navigationActions: _navigationActions,
@@ -389,47 +406,66 @@ class _HomeShellState extends State<HomeShell> {
       ),
     ];
     const titles = ['首页', '媒体库', '搜索'];
-    final wide = MediaQuery.sizeOf(context).width >= 720;
-    void openDownloads() {
-      if (downloads == null) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DownloadsScreen(api: api, downloads: downloads),
+    final wide = usesWideHomeNavigation(context);
+    final sectionTitle = Row(
+      children: [
+        Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: const Icon(
+            Icons.play_arrow_rounded,
+            color: Colors.black,
+            size: 23,
+          ),
         ),
-      );
-    }
+        const SizedBox(width: 11),
+        Flexible(
+          child: Text(
+            titles[_index],
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+          ),
+        ),
+      ],
+    );
 
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
-        title: Row(
-          children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primary,
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: const Icon(
-                Icons.play_arrow_rounded,
-                color: Colors.black,
-                size: 23,
-              ),
-            ),
-            const SizedBox(width: 11),
-            Text(
-              titles[_index],
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ],
-        ),
+        automaticallyImplyLeading: false,
+        centerTitle: wide,
+        leadingWidth: wide ? 156 : null,
+        leading: wide
+            ? Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: sectionTitle,
+              )
+            : null,
+        title: wide
+            ? _TopHomeNavigation(
+                selectedIndex: _index,
+                onSelected: _showShellTab,
+              )
+            : sectionTitle,
         actions: [
           if (downloads != null)
             IconButton(
               tooltip: '离线下载',
-              onPressed: openDownloads,
+              onPressed: _openDownloads,
               icon: const Icon(Icons.download_outlined),
+            ),
+          if (wide)
+            IconButton(
+              tooltip: '设置',
+              onPressed: () => _handleAccountAction('settings'),
+              icon: const Icon(Icons.settings_outlined),
             ),
           PopupMenuButton<String>(
             tooltip: '账号',
@@ -509,57 +545,12 @@ class _HomeShellState extends State<HomeShell> {
           const SizedBox(width: 4),
         ],
       ),
-      body: Row(
+      body: Column(
+        key: const ValueKey('home-shell-content'),
         children: [
-          if (wide)
-            NavigationRail(
-              selectedIndex: _index,
-              labelType: NavigationRailLabelType.all,
-              onDestinationSelected: (index) => setState(() => _index = index),
-              destinations: const [
-                NavigationRailDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home),
-                  label: Text('首页'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.video_library_outlined),
-                  selectedIcon: Icon(Icons.video_library),
-                  label: Text('媒体库'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.search),
-                  selectedIcon: Icon(Icons.manage_search),
-                  label: Text('搜索'),
-                ),
-              ],
-              trailing: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (downloads != null)
-                    IconButton(
-                      tooltip: '离线下载',
-                      onPressed: openDownloads,
-                      icon: const Icon(Icons.download_outlined),
-                    ),
-                  IconButton(
-                    tooltip: '服务器账号',
-                    onPressed: () => _handleAccountAction('servers'),
-                    icon: const Icon(Icons.account_circle_outlined),
-                  ),
-                ],
-              ),
-            ),
+          OfflineBrowseBanner(api: api),
           Expanded(
-            key: const ValueKey('home-shell-content'),
-            child: Column(
-              children: [
-                OfflineBrowseBanner(api: api),
-                Expanded(
-                  child: IndexedStack(index: _index, children: pages),
-                ),
-              ],
-            ),
+            child: IndexedStack(index: _index, children: pages),
           ),
         ],
       ),
@@ -586,6 +577,69 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+class _TopHomeNavigation extends StatelessWidget {
+  const _TopHomeNavigation({
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  static const _tabs = [
+    ('首页', Icons.home_outlined),
+    ('媒体库', Icons.video_library_outlined),
+    ('搜索', Icons.search),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final showLabels = constraints.maxWidth >= 155 + 115 * textScale;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (index, (label, icon)) in _tabs.indexed)
+              Semantics(
+                key: ValueKey('top-home-navigation-$index'),
+                selected: selectedIndex == index,
+                child: Tooltip(
+                  message: label,
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: selectedIndex == index
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                      backgroundColor: selectedIndex == index
+                          ? colors.primary.withValues(alpha: .13)
+                          : null,
+                      minimumSize: const Size(48, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: () => onSelected(index),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, size: 20),
+                        if (showLabels) ...[
+                          const SizedBox(width: 8),
+                          Text(label, maxLines: 1),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

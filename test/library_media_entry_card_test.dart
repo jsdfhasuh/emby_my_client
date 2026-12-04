@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:emby_my_client/images/emby_image_request.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/ui/widgets/library_mixed_entry_card.dart';
@@ -209,9 +212,67 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('poster contains a wide Primary image with the same provider', (
+    tester,
+  ) async {
+    for (final (ratio, imageType, expectedLayers) in const [
+      (1.49, 'Primary', true),
+      (0.67, 'Primary', false),
+      (null, 'Primary', false),
+      (1.49, 'Backdrop', false),
+      (1.49, null, false),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: MediaPosterCard(
+                item: _item('Movie', primaryRatio: ratio),
+                imageRequest: imageType == null
+                    ? null
+                    : EmbyImageRequest(
+                        uri: Uri.parse(
+                          'https://example.test/Items/sleeve/Images/$imageType',
+                        ),
+                        headers: const {},
+                        cacheKey: 'sleeve-$imageType',
+                        decodeWidth: 512,
+                        decodeHeight: 512,
+                      ),
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final artwork = find.byType(CachedNetworkImage);
+      if (imageType == null) {
+        expect(artwork, findsNothing);
+        expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
+        continue;
+      }
+      final builder = tester.widget<CachedNetworkImage>(artwork).imageBuilder;
+      expect(builder != null, expectedLayers);
+      if (builder == null) continue;
+      final provider = MemoryImage(Uint8List(0));
+      final stack = builder(tester.element(artwork), provider) as Stack;
+      final images = stack.children.cast<Image>();
+      expect(images.map((image) => image.fit), [BoxFit.cover, BoxFit.contain]);
+      expect(images.every((image) => identical(image.image, provider)), isTrue);
+      expect(images.first.color, isNotNull);
+      expect(images.last.color, isNull);
+    }
+    expect(tester.takeException(), isNull);
+  });
 }
 
-EmbyItem _item(String type, {String? name, EmbyUserData? userData}) => EmbyItem(
+EmbyItem _item(
+  String type, {
+  String? name,
+  EmbyUserData? userData,
+  double? primaryRatio,
+}) => EmbyItem(
   id: type,
   name: name ?? type,
   type: type,
@@ -223,6 +284,7 @@ EmbyItem _item(String type, {String? name, EmbyUserData? userData}) => EmbyItem(
   productionYear: 2024,
   parentIndexNumber: 2,
   indexNumber: 3,
+  primaryImageAspectRatio: primaryRatio,
   imageTags: const {},
   backdropImageTags: const [],
   genres: const [],

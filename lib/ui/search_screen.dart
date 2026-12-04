@@ -9,6 +9,7 @@ import '../downloads/download_service.dart';
 import '../library/library_browse_state.dart';
 import '../library/library_content_profile.dart';
 import '../library/library_entry_action.dart';
+import '../library/library_grid_geometry.dart';
 import '../library/library_local_media_scan_service.dart';
 import '../library/library_raw_page_cursor.dart';
 import '../models/emby_models.dart';
@@ -24,7 +25,11 @@ import 'item_detail_screen.dart';
 import 'home_shell_navigation.dart';
 import 'library_screen.dart';
 import 'photos/photo_viewer_screen.dart';
+import 'widgets/library_directory_entry_card.dart';
+import 'widgets/library_mixed_entry_card.dart';
+import 'widgets/library_photo_card.dart';
 import 'widgets/media_widgets.dart';
+import 'widgets/person_widgets.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({
@@ -152,7 +157,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final generation = _prepareSearch(query, waitingForDebounce: true);
     _debounce = Timer(
       const Duration(milliseconds: 450),
-      () => _performSearch(query, generation),
+      () => _loadFirstPages(query, generation),
     );
   }
 
@@ -217,7 +222,16 @@ class _SearchScreenState extends State<SearchScreen> {
     _debounce?.cancel();
     final generation = _prepareSearch(trimmed);
     if (remember) unawaited(_rememberSearch(trimmed));
-    await _performSearch(trimmed, generation, probe: probe);
+    await _loadFirstPages(trimmed, generation, probe: probe);
+  }
+
+  Future<void> _loadFirstPages(
+    String query,
+    int generation, {
+    bool probe = false,
+  }) async {
+    unawaited(_loadPeople(query, generation, probe: probe));
+    await _performSearch(query, generation, probe: probe);
   }
 
   Future<void> _performSearch(
@@ -227,9 +241,6 @@ class _SearchScreenState extends State<SearchScreen> {
   }) async {
     if (!mounted || generation != _generation || _loading) return;
     final startIndex = _nextStartIndex;
-    if (startIndex == 0 && _peopleCursor == 0) {
-      unawaited(_loadPeople(query, generation, probe: probe));
-    }
     setState(() {
       _waitingForDebounce = false;
       _loading = true;
@@ -254,7 +265,10 @@ class _SearchScreenState extends State<SearchScreen> {
       );
       setState(() {
         final knownIds = _results.map((item) => item.id).toSet();
-        _results.addAll(page.items.where((item) => knownIds.add(item.id)));
+        final items = _itemType == SearchItemType.person
+            ? page.items.where(_isPersonResult)
+            : page.items;
+        _results.addAll(items.where((item) => knownIds.add(item.id)));
         _nextStartIndex = cursor.nextStartIndex;
         _totalCount = cursor.totalCount;
         _totalDirty = cursor.dirty;
@@ -317,7 +331,9 @@ class _SearchScreenState extends State<SearchScreen> {
       );
       setState(() {
         final ids = _people.map((item) => item.id).toSet();
-        _people.addAll(page.items.where((item) => ids.add(item.id)));
+        _people.addAll(
+          page.items.where(_isPersonResult).where((item) => ids.add(item.id)),
+        );
         _peopleCursor = cursor.nextStartIndex;
         _peopleTotal = cursor.totalCount;
         _peopleDirty = cursor.dirty;
@@ -336,6 +352,9 @@ class _SearchScreenState extends State<SearchScreen> {
       }
     }
   }
+
+  bool _isPersonResult(EmbyItem item) =>
+      item.type == 'Person' || item.type == 'Unknown' || item.type.isEmpty;
 
   Future<void> _loadMore() async {
     if (_loading ||
@@ -588,7 +607,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if ((_waitingForDebounce || _loading || _peopleLoading) && empty) {
       return const MediaSkeleton();
     }
-    if (_error != null && empty) {
+    if (_error != null && empty && !_peopleHasMore) {
       return ErrorState(
         error: _error!,
         onRetry: () => _performSearch(_activeQuery, _generation),
@@ -616,11 +635,11 @@ class _SearchScreenState extends State<SearchScreen> {
                 subtitle: Text('联网后可继续加载。'),
               ),
             ),
-          ..._mediaResultGrids(),
+          if (_results.isNotEmpty) _resultGrid(_results, _itemType),
           SliverToBoxAdapter(child: _buildResultFooter()),
           if (_people.isNotEmpty) ...[
             const SliverToBoxAdapter(child: ListTile(title: Text('人物'))),
-            _resultGrid(_people),
+            _resultGrid(_people, SearchItemType.person),
           ],
           if (_peopleHasMore && !_peopleLoading)
             SliverToBoxAdapter(
@@ -642,69 +661,133 @@ class _SearchScreenState extends State<SearchScreen> {
 
   bool get _apiOffline => widget.api.browseState.offline;
 
-  bool _landscape(EmbyItem item) =>
-      item.type == 'Episode' || item.type == 'Video';
-
-  Iterable<Widget> _mediaResultGrids() sync* {
-    var start = 0;
-    while (start < _results.length) {
-      final landscape = _landscape(_results[start]);
-      var end = start + 1;
-      while (end < _results.length && _landscape(_results[end]) == landscape) {
-        end++;
-      }
-      yield _resultGrid(_results.sublist(start, end), landscape: landscape);
-      start = end;
-    }
-  }
-
-  Widget _resultGrid(List<EmbyItem> items, {bool landscape = false}) {
-    final api = widget.api;
+  Widget _resultGrid(List<EmbyItem> items, SearchItemType type) {
+    final geometry = switch (type) {
+      SearchItemType.all => const LibraryMixedGridGeometry(
+        maxCrossAxisExtent: 260,
+      ),
+      SearchItemType.photo => libraryPhotoGridGeometry,
+      SearchItemType.folder => libraryDirectoryGridGeometry,
+      SearchItemType.person => const LibraryMediaGridGeometry(
+        maxCrossAxisExtent: 135,
+        childAspectRatio: .7,
+      ),
+      _ => libraryMediaGridGeometry,
+    };
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-      sliver: SliverGrid(
-        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: landscape ? 270 : 180,
-          childAspectRatio: landscape ? 1.18 : .52,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 18,
-        ),
-        delegate: SliverChildBuilderDelegate((context, index) {
-          final item = items[index];
-          final picture =
-              api.imageRequest(item) ??
-              api.imageRequest(item, type: 'Backdrop');
-          final count = api.confirmedPartCount(item.id);
-          final onLongPress = item.isPlayable
-              ? () => showMediaQuickActions(
-                  context,
-                  api: api,
-                  item: item,
-                  downloads: widget.downloads,
-                  refresh: () => _refreshItemUserData(item.id),
-                )
-              : null;
-          if (landscape) {
-            return MediaLandscapeCard(
-              item: item,
-              imageRequest: picture,
-              width: double.infinity,
-              onTap: () => _open(item),
-              onLongPress: onLongPress,
-              confirmedPartCount: count,
+      sliver: SliverLayoutBuilder(
+        builder: (context, constraints) {
+          final landscape =
+              type == SearchItemType.episode || type == SearchItemType.video;
+          final poster =
+              type == SearchItemType.movie || type == SearchItemType.series;
+          final SliverGridDelegate gridDelegate;
+          if (landscape || poster) {
+            final maxWidth = landscape ? 270.0 : 180.0;
+            final spacing = geometry.crossAxisSpacing;
+            final width = constraints.crossAxisExtent;
+            final columns = (width / (maxWidth + spacing)).ceil().clamp(
+              1,
+              1000,
             );
+            final cellWidth = (width - spacing * (columns - 1)) / columns;
+            gridDelegate = LibraryMediaGridGeometry(
+              crossAxisCount: columns,
+              mainAxisExtent: landscape
+                  ? cellWidth * 9 / 16 +
+                        MediaLandscapeCard.minimumMetadataHeight(context)
+                  : cellWidth * 3 / 2 +
+                        MediaPosterCard.minimumMetadataHeight(context),
+            );
+          } else {
+            gridDelegate = geometry;
           }
-          return MediaPosterCard(
-            item: item,
-            imageRequest: picture,
-            width: double.infinity,
-            onTap: () => _open(item),
-            onLongPress: onLongPress,
-            confirmedPartCount: count,
+          return SliverGrid.builder(
+            gridDelegate: gridDelegate,
+            itemCount: items.length,
+            itemBuilder: (context, index) =>
+                _resultCard(context, items[index], type),
           );
-        }, childCount: items.length),
+        },
       ),
     );
+  }
+
+  Widget _resultCard(BuildContext context, EmbyItem item, SearchItemType type) {
+    final api = widget.api;
+    final picture =
+        api.imageRequest(item) ?? api.imageRequest(item, type: 'Backdrop');
+    final key = ValueKey('search-result-${item.id}');
+    void onTap() => _open(item);
+    if (type == SearchItemType.person) {
+      return InkWell(
+        key: key,
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: PersonAvatar(imageRequest: picture)),
+            const SizedBox(height: 6),
+            Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+          ],
+        ),
+      );
+    }
+    final count = api.confirmedPartCount(item.id);
+    final onLongPress = item.isPlayable
+        ? () => showMediaQuickActions(
+            context,
+            api: api,
+            item: item,
+            downloads: widget.downloads,
+            refresh: () => _refreshItemUserData(item.id),
+          )
+        : null;
+    if (item.isFolder) {
+      return LibraryDirectoryEntryCard(
+        key: key,
+        item: item,
+        imageRequest: picture,
+        onTap: onTap,
+      );
+    }
+    if (item.isPhoto) {
+      return LibraryPhotoCard(
+        key: key,
+        item: item,
+        imageRequest: picture,
+        onTap: onTap,
+      );
+    }
+    return switch (type) {
+      SearchItemType.episode || SearchItemType.video => MediaLandscapeCard(
+        key: key,
+        item: item,
+        width: double.infinity,
+        imageRequest: picture,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        confirmedPartCount: count,
+      ),
+      SearchItemType.movie || SearchItemType.series => MediaPosterCard(
+        key: key,
+        item: item,
+        width: double.infinity,
+        imageRequest: picture,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        confirmedPartCount: count,
+      ),
+      _ => LibraryMixedEntryCard(
+        key: key,
+        item: item,
+        imageRequest: picture,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        confirmedPartCount: count,
+      ),
+    };
   }
 
   Widget _buildSearchLanding() {

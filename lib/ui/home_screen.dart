@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/diagnostic_log.dart';
 import '../data/emby_api.dart';
 import '../data/browse_refresh_binding.dart';
 import '../downloads/download_service.dart';
@@ -32,6 +32,7 @@ class HomeScreen extends StatefulWidget {
     required this.api,
     this.downloads,
     this.categorySettings = const LibraryCategorySettings(),
+    this.onCategorySettingsChanged,
     this.sortPreferenceStore,
     this.libraryScanService,
     this.navigationActions,
@@ -40,6 +41,8 @@ class HomeScreen extends StatefulWidget {
   final EmbyApi api;
   final DownloadService? downloads;
   final LibraryCategorySettings categorySettings;
+  final Future<void> Function(LibraryCategorySettings)?
+  onCategorySettingsChanged;
   final LibrarySortPreferenceStore? sortPreferenceStore;
   final LibraryLocalMediaScanService? libraryScanService;
   final HomeShellNavigationActions? navigationActions;
@@ -56,10 +59,8 @@ class _HomeScreenState extends State<HomeScreen> {
   List<EmbyItem> _nextUp = const [];
   List<EmbyItem> _localResume = const [];
   Map<String, String> _localRoots = const {};
-  bool _showSpotlight = true;
-  int _spotlightIndex = 0;
-  SharedPreferencesAsync get _homePreferences => SharedPreferencesAsync();
-  String get _spotlightKey => 'home.${widget.api.scope.databaseKey}.spotlight';
+  String? _selectedSpotlightId;
+  bool _savingSpotlight = false;
   int _loadGeneration = 0;
   bool _openingLibrary = false;
 
@@ -67,7 +68,6 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _future = _loadHome(_loadGeneration);
-    unawaited(_loadSpotlightPreference());
     _browseRefresh = BrowseRefreshBinding(
       state: widget.api.browseState,
       refresh: _refresh,
@@ -91,8 +91,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final generation = ++_loadGeneration;
     final future = _loadHome(generation);
     setState(() {
-      _latestSections.clear();
-      _nextUp = const [];
       _future = future;
     });
     await future;
@@ -135,82 +133,27 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _loadSpotlightPreference() async {
+  Future<void> _hideSpotlight() async {
+    final update = widget.onCategorySettingsChanged;
+    if (update == null || _savingSpotlight) return;
+    _savingSpotlight = true;
     try {
-      final enabled = await _homePreferences.getBool(_spotlightKey);
-      if (mounted && enabled != null) setState(() => _showSpotlight = enabled);
-    } catch (_) {}
-  }
-
-  void _toggleSpotlight() {
-    setState(() => _showSpotlight = !_showSpotlight);
-    unawaited(_saveSpotlightPreference());
-  }
-
-  Future<void> _saveSpotlightPreference() async {
-    try {
-      await _homePreferences.setBool(_spotlightKey, _showSpotlight);
-    } catch (_) {}
-  }
-
-  Widget _spotlight(List<EmbyItem> entries) {
-    final index = _spotlightIndex % entries.length;
-    final featured = entries[index];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: AspectRatio(
-        aspectRatio: 2.4,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              EmbyImage(
-                request: widget.api.imageRequest(
-                  featured,
-                  type: 'Backdrop',
-                  maxWidth: 1000,
-                ),
-              ),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.bottomCenter,
-                    end: Alignment.topCenter,
-                    colors: [Colors.black87, Colors.transparent],
-                    stops: [0, .72],
-                  ),
-                ),
-              ),
-              Align(
-                alignment: Alignment.bottomLeft,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => _openDetail(featured),
-                    icon: const Icon(Icons.info_outline),
-                    label: Text(
-                      featured.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ),
-              if (entries.length > 1)
-                Align(
-                  alignment: Alignment.topRight,
-                  child: IconButton.filledTonal(
-                    tooltip: '下一部精选',
-                    icon: const Icon(Icons.navigate_next),
-                    onPressed: () => setState(() => _spotlightIndex++),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+      await update(widget.categorySettings.copyWith(showHomeSpotlight: false));
+    } catch (error, stackTrace) {
+      DiagnosticLog.instance.error(
+        'settings',
+        'Homepage spotlight settings update failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('设置保存失败，请重试')));
+      }
+    } finally {
+      _savingSpotlight = false;
+    }
   }
 
   List<EmbyItem> _resumeShelf(List<EmbyItem> entries) {
@@ -242,10 +185,14 @@ class _HomeScreenState extends State<HomeScreen> {
       await Future.wait(
         views.sublist(start, end).map((library) async {
           final section = await widget.api.getHomeLatestSection(library);
-          if (!mounted || generation != _loadGeneration || section == null) {
-            return;
-          }
-          setState(() => _latestSections[library.id] = section);
+          if (!mounted || generation != _loadGeneration) return;
+          setState(() {
+            if (section == null) {
+              _latestSections.remove(library.id);
+            } else {
+              _latestSections[library.id] = section;
+            }
+          });
         }),
       );
     }
@@ -301,28 +248,12 @@ class _HomeScreenState extends State<HomeScreen> {
               libraryScanService: widget.libraryScanService,
               navigationActions: widget.navigationActions,
               libraryRoot: section.library,
+              sortPreferenceStore: widget.sortPreferenceStore,
             ),
           ),
         );
       case LibraryEntryAction.openPhoto:
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => PhotoViewerScreen(
-              api: widget.api,
-              downloads: widget.downloads,
-              source: FilteredLibraryPhotoSource(
-                queryFingerprint: 'home-latest:${section.library.id.hashCode}',
-                initialItems: section.items,
-                initialItemId: item.id,
-                initialRawCursor: section.items.length,
-                initialTotalCount: section.items.length,
-                initialHasMore: false,
-                loadPage: ({required startIndex, required limit}) async =>
-                    const EmbyItemPage(items: [], totalRecordCount: 0),
-              ),
-            ),
-          ),
-        );
+        await _openShelfPhoto(section, item);
         return;
       case LibraryEntryAction.openDetail:
         await _openDetail(
@@ -340,11 +271,32 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) await _refresh();
   }
 
+  Future<void> _openShelfPhoto(HomeLatestSection section, EmbyItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PhotoViewerScreen(
+          api: widget.api,
+          downloads: widget.downloads,
+          source: FilteredLibraryPhotoSource(
+            queryFingerprint: 'home-latest:${section.library.id.hashCode}',
+            initialItems: section.items,
+            initialItemId: item.id,
+            initialRawCursor: section.items.length,
+            initialTotalCount: section.items.length,
+            initialHasMore: false,
+            loadPage: ({required startIndex, required limit}) async =>
+                const EmbyItemPage(items: [], totalRecordCount: 0),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openLibrary(EmbyItem library) async {
     if (_openingLibrary) return;
     _openingLibrary = true;
     try {
-      final initialState = await restoreLibraryRootSortState(
+      final preference = await restoreLibraryRootPreference(
         api: widget.api,
         libraryId: library.id,
         store: widget.sortPreferenceStore,
@@ -360,7 +312,8 @@ class _HomeScreenState extends State<HomeScreen> {
             sortPreferenceStore: widget.sortPreferenceStore,
             libraryScanService: widget.libraryScanService,
             navigationActions: widget.navigationActions,
-            initialState: initialState,
+            initialState: preference.browseState,
+            initialDensity: preference.density,
           ),
         ),
       );
@@ -434,40 +387,37 @@ class _HomeScreenState extends State<HomeScreen> {
 
         final resume = _resumeShelf(data.resume);
         final spotlightIds = <String>{};
-        final featured = latestSections
-            .expand((section) => section.items)
-            .where(
-              (item) =>
-                  item.backdropImageTags.isNotEmpty &&
-                  spotlightIds.add(item.id),
-            )
-            .take(6)
-            .toList();
+        final featured = [
+          for (final section in latestSections)
+            for (final item in section.items)
+              if ((item.isPlayable || item.isSeries || item.isPhoto) &&
+                  (item.backdropImageTags.isNotEmpty ||
+                      (item.isPhoto && item.imageTags['Primary'] != null)) &&
+                  spotlightIds.add(item.id))
+                (section: section, item: item),
+        ].take(6).toList(growable: false);
         return RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(top: 6, bottom: 30),
             children: [
-              if (featured.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      const Expanded(child: _SectionHeader(title: '精选')),
-                      IconButton(
-                        tooltip: _showSpotlight ? '隐藏精选' : '显示精选',
-                        onPressed: _toggleSpotlight,
-                        icon: Icon(
-                          _showSpotlight
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
-                        ),
-                      ),
-                    ],
-                  ),
+              if (widget.categorySettings.showHomeSpotlight &&
+                  featured.isNotEmpty)
+                _HomeSpotlight(
+                  key: const ValueKey('home-spotlight'),
+                  api: widget.api,
+                  entries: featured,
+                  selectedId: _selectedSpotlightId,
+                  onPageSelected: (id) => _selectedSpotlightId = id,
+                  onPlay: _play,
+                  onOpen: (entry) => entry.item.isPhoto
+                      ? _openShelfPhoto(entry.section, entry.item)
+                      : _openLatest(entry.section, entry.item),
+                  onHide: widget.onCategorySettingsChanged == null
+                      ? null
+                      : _hideSpotlight,
                 ),
-              if (_showSpotlight && featured.isNotEmpty) _spotlight(featured),
               if (data.views.isNotEmpty)
                 _LibraryShelf(
                   items: data.views,
@@ -539,6 +489,266 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+typedef _SpotlightEntry = ({HomeLatestSection section, EmbyItem item});
+
+class _HomeSpotlight extends StatefulWidget {
+  const _HomeSpotlight({
+    super.key,
+    required this.api,
+    required this.entries,
+    required this.selectedId,
+    required this.onPageSelected,
+    required this.onPlay,
+    required this.onOpen,
+    required this.onHide,
+  });
+
+  final EmbyApi api;
+  final List<_SpotlightEntry> entries;
+  final String? selectedId;
+  final ValueChanged<String> onPageSelected;
+  final ValueChanged<EmbyItem> onPlay;
+  final ValueChanged<_SpotlightEntry> onOpen;
+  final VoidCallback? onHide;
+
+  @override
+  State<_HomeSpotlight> createState() => _HomeSpotlightState();
+}
+
+class _HomeSpotlightState extends State<_HomeSpotlight> {
+  late int _index;
+  late final PageController _pages;
+  int? _pendingPage;
+
+  @override
+  void initState() {
+    super.initState();
+    final restored = widget.entries.indexWhere(
+      (entry) => entry.item.id == widget.selectedId,
+    );
+    _index = restored < 0 ? 0 : restored;
+    _pages = PageController(initialPage: _index, keepPage: false);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeSpotlight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previousId = oldWidget.entries[_index].item.id;
+    final restored = widget.entries.indexWhere(
+      (entry) => entry.item.id == previousId,
+    );
+    final next = restored < 0
+        ? _index.clamp(0, widget.entries.length - 1)
+        : restored;
+    if (next == _index) return;
+    _index = next;
+    _pendingPage = next;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingPage != next) return;
+      if (_pages.hasClients) _pages.jumpToPage(next);
+      _pendingPage = null;
+      widget.onPageSelected(widget.entries[next].item.id);
+    });
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _selectPage(int index) {
+    if (_pendingPage != null || index >= widget.entries.length) return;
+    if (_index != index) setState(() => _index = index);
+    widget.onPageSelected(widget.entries[index].item.id);
+  }
+
+  void _move(int delta) {
+    unawaited(
+      _pages.animateToPage(
+        _index + delta,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      ),
+    );
+  }
+
+  Widget _page(_SpotlightEntry entry, bool wide) {
+    final item = entry.item;
+    final playable =
+        item.canPlay && item.isPlayable && !item.isPhoto && !item.isSeries;
+    final image =
+        widget.api.imageRequest(item, type: 'Backdrop', maxWidth: 1000) ??
+        widget.api.imageRequest(item, maxWidth: 1000);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        EmbyImage(request: image),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
+              colors: [Colors.black87, Colors.transparent],
+              stops: [0, .86],
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomLeft,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(wide ? 60 : 12, 8, 12, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const ValueKey('home-spotlight-primary'),
+                      onPressed: playable
+                          ? () => widget.onPlay(item)
+                          : () => widget.onOpen(entry),
+                      icon: Icon(
+                        playable
+                            ? Icons.play_arrow_rounded
+                            : item.isPhoto
+                            ? Icons.photo_library_outlined
+                            : item.isSeries
+                            ? Icons.list
+                            : Icons.info_outline,
+                      ),
+                      label: Text(
+                        playable
+                            ? '播放'
+                            : item.isPhoto
+                            ? '查看照片'
+                            : item.isSeries
+                            ? '选集'
+                            : '详情',
+                      ),
+                    ),
+                    if (playable)
+                      FilledButton.tonalIcon(
+                        onPressed: () => widget.onOpen(entry),
+                        icon: const Icon(Icons.info_outline),
+                        label: const Text('详情'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = usesWideHomeNavigation(context);
+    final canFlip = wide && widget.entries.length > 1;
+    final textGrowth = (MediaQuery.textScalerOf(context).scale(20) - 20).clamp(
+      0.0,
+      40.0,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: SizedBox(
+          height:
+              ((constraints.maxWidth - 32) / 2.4).clamp(160.0, 178.0) +
+              textGrowth * 2,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                PageView.builder(
+                  controller: _pages,
+                  onPageChanged: _selectPage,
+                  itemCount: widget.entries.length,
+                  itemBuilder: (_, index) => _page(widget.entries[index], wide),
+                ),
+                if (canFlip && _index > 0)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton.filledTonal(
+                      tooltip: '上一项精选',
+                      onPressed: () => _move(-1),
+                      icon: const Icon(Icons.navigate_before),
+                    ),
+                  ),
+                if (canFlip && _index < widget.entries.length - 1)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton.filledTonal(
+                      tooltip: '下一项精选',
+                      onPressed: () => _move(1),
+                      icon: const Icon(Icons.navigate_next),
+                    ),
+                  ),
+                if (widget.onHide != null)
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: PopupMenuButton<bool>(
+                      tooltip: '精选选项',
+                      icon: const Icon(Icons.more_vert, color: Colors.white),
+                      onSelected: (_) => widget.onHide!(),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: true, child: Text('隐藏精选')),
+                      ],
+                    ),
+                  ),
+                if (widget.entries.length > 1)
+                  Positioned(
+                    right: 12,
+                    bottom: 10,
+                    child: Semantics(
+                      label: '精选第 ${_index + 1} 项，共 ${widget.entries.length} 项',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (
+                            var index = 0;
+                            index < widget.entries.length;
+                            index++
+                          )
+                            Container(
+                              width: 6,
+                              height: 6,
+                              margin: const EdgeInsets.only(left: 4),
+                              decoration: BoxDecoration(
+                                color: index == _index
+                                    ? Colors.white
+                                    : Colors.white54,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader({required this.title, this.onTap});
 
@@ -595,7 +805,7 @@ class _LibraryShelf extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth < 600
             ? (constraints.maxWidth * 0.68).clamp(210.0, 250.0)
-            : 270.0;
+            : (constraints.maxWidth * .19).clamp(180.0, 220.0);
         final labelHeight =
             7 + MediaQuery.textScalerOf(context).scale(13) * 1.2 + 8;
         return Padding(
@@ -618,8 +828,12 @@ class _LibraryShelf extends StatelessWidget {
                   itemBuilder: (context, index) {
                     final item = items[index];
                     final imageRequest =
-                        api.imageRequest(item, maxWidth: 700) ??
-                        api.imageRequest(item, type: 'Backdrop', maxWidth: 700);
+                        api.imageRequest(
+                          item,
+                          type: 'Backdrop',
+                          maxWidth: 700,
+                        ) ??
+                        api.imageRequest(item, maxWidth: 700);
                     return SizedBox(
                       width: width,
                       child: InkWell(
@@ -691,7 +905,7 @@ class _LandscapeShelf extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth < 600
             ? (constraints.maxWidth * 0.76).clamp(250.0, 320.0)
-            : (constraints.maxWidth * 0.43).clamp(320.0, 380.0);
+            : (constraints.maxWidth * .30).clamp(280.0, 350.0);
         return _ShelfFrame(
           title: title,
           onTitleTap: onTitleTap,

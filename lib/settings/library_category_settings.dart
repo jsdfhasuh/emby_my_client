@@ -10,6 +10,7 @@ class LibraryCategorySettings {
     this.showPhotos = true,
     this.showFavorites = true,
     this.showFolders = true,
+    this.showHomeSpotlight = true,
   });
 
   final bool showMovies;
@@ -18,6 +19,7 @@ class LibraryCategorySettings {
   final bool showPhotos;
   final bool showFavorites;
   final bool showFolders;
+  final bool showHomeSpotlight;
 
   LibraryCategorySettings copyWith({
     bool? showMovies,
@@ -26,6 +28,7 @@ class LibraryCategorySettings {
     bool? showPhotos,
     bool? showFavorites,
     bool? showFolders,
+    bool? showHomeSpotlight,
   }) => LibraryCategorySettings(
     showMovies: showMovies ?? this.showMovies,
     showSeries: showSeries ?? this.showSeries,
@@ -33,6 +36,7 @@ class LibraryCategorySettings {
     showPhotos: showPhotos ?? this.showPhotos,
     showFavorites: showFavorites ?? this.showFavorites,
     showFolders: showFolders ?? this.showFolders,
+    showHomeSpotlight: showHomeSpotlight ?? this.showHomeSpotlight,
   );
 
   @override
@@ -43,7 +47,8 @@ class LibraryCategorySettings {
       other.showVideos == showVideos &&
       other.showPhotos == showPhotos &&
       other.showFavorites == showFavorites &&
-      other.showFolders == showFolders;
+      other.showFolders == showFolders &&
+      other.showHomeSpotlight == showHomeSpotlight;
 
   @override
   int get hashCode => Object.hash(
@@ -53,6 +58,7 @@ class LibraryCategorySettings {
     showPhotos,
     showFavorites,
     showFolders,
+    showHomeSpotlight,
   );
 }
 
@@ -94,6 +100,9 @@ class SharedPreferencesLibraryCategorySettingsStore
       showFolders:
           await _preferences.getBool(_key(scope, 'folders')) ??
           defaults.showFolders,
+      showHomeSpotlight:
+          await _preferences.getBool(_spotlightKey(scope)) ??
+          defaults.showHomeSpotlight,
     );
   }
 
@@ -106,6 +115,7 @@ class SharedPreferencesLibraryCategorySettingsStore
       _preferences.setBool(_key(scope, 'photos'), settings.showPhotos),
       _preferences.setBool(_key(scope, 'favorites'), settings.showFavorites),
       _preferences.setBool(_key(scope, 'folders'), settings.showFolders),
+      _preferences.setBool(_spotlightKey(scope), settings.showHomeSpotlight),
     ]);
   }
 
@@ -118,11 +128,15 @@ class SharedPreferencesLibraryCategorySettingsStore
       _preferences.remove(_key(scope, 'photos')),
       _preferences.remove(_key(scope, 'favorites')),
       _preferences.remove(_key(scope, 'folders')),
+      _preferences.remove(_spotlightKey(scope)),
     ]);
   }
 
   String _key(ServerScope scope, String category) =>
       'library.${scope.databaseKey}.category.$category';
+
+  String _spotlightKey(ServerScope scope) =>
+      'home.${scope.databaseKey}.spotlight';
 }
 
 class MemoryLibraryCategorySettingsStore

@@ -11,9 +11,12 @@ import 'package:emby_my_client/playback/playback_session_reporter.dart';
 import 'package:emby_my_client/playback/playback_settings_repository.dart';
 import 'package:emby_my_client/playback/playback_settings_scope.dart';
 import 'package:emby_my_client/playback/strm_direct_play_policy.dart';
+import 'package:emby_my_client/ui/home_screen.dart';
+import 'package:emby_my_client/ui/item_detail_screen.dart';
 import 'package:emby_my_client/ui/media_playback_launcher.dart';
 import 'package:emby_my_client/ui/player_playback_backend.dart';
 import 'package:emby_my_client/ui/player_screen.dart';
+import 'package:emby_my_client/ui/widgets/multipart_options.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -24,6 +27,555 @@ import 'shared_preferences_async_test_backend.dart';
 import 'support/route_playback_engine.dart';
 
 void main() {
+  testWidgets('home spotlight starts B at zero while multipart state hangs', (
+    tester,
+  ) async {
+    final preferences = SharedPreferencesAsyncTestBackend.install();
+    addTearDown(preferences.restore);
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final messenger = tester.binding.defaultBinaryMessenger;
+    for (final channel in [
+      SystemChannels.platform,
+      const MethodChannel('emby_my_client/picture_in_picture'),
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+    final fixture = _MultipartFixture(container: 'webm');
+    final engines = <RoutePlaybackEngine>[];
+    final negotiations = <RequestOptions>[];
+    final states = <(RequestOptions, RequestInterceptorHandler)>[];
+    final api = _api((options, handler) {
+      final path = options.path;
+      if (path == '/Users/user-1/Items' &&
+          options.queryParameters.containsKey('Ids')) {
+        states.add((options, handler));
+        return;
+      }
+      if (path.endsWith('/PlaybackInfo')) negotiations.add(options);
+      final Object data = switch (path) {
+        '/Users/user-1/Views' => [
+          {
+            'Id': 'library',
+            'Name': '电影库',
+            'CollectionType': 'movies',
+            'Type': 'CollectionFolder',
+          },
+        ],
+        '/Users/user-1/Items/Latest' => [
+          {
+            ...fixture.detail('A'),
+            'BackdropImageTags': [''],
+          },
+        ],
+        _ => fixture.response(path),
+      };
+      handler.resolve(_response(options, data));
+    });
+    final settings = PlaybackSettingsRepository();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 4));
+      final disposeApi = api.dispose();
+      final disposeSettings = settings.dispose();
+      await tester.pump();
+      await Future.wait([disposeApi, disposeSettings]);
+    });
+    await tester.pumpWidget(
+      PlayerPlaybackBackendScope(
+        create: () {
+          final engine = RoutePlaybackEngine();
+          engines.add(engine);
+          return PlayerPlaybackBackend(
+            engine: engine,
+            buildVideo: (_) => const ColoredBox(color: Colors.black),
+          );
+        },
+        child: PlaybackSettingsRepositoryScope(
+          repository: settings,
+          child: PlaybackCacheStorageScope(
+            storage: PlatformPlaybackCacheStorage(),
+            child: MaterialApp(
+              home: Scaffold(body: HomeScreen(api: api)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-spotlight-primary')));
+    await _settleFixture(
+      tester,
+      () => states.length == 1 && _part('B').evaluate().isNotEmpty,
+    );
+    expect(find.text('正在获取观看状态…'), findsOneWidget);
+    expect(find.text('40:00'), findsNWidgets(3));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_part('B'));
+    await tester.tap(_part('B'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从第 2 段播放'));
+    await _settleFixture(tester, () => engines.firstOrNull?.openedUri != null);
+    expect(engines.single.openedUri!.path, contains('/Videos/B/'));
+    expect(negotiations.single.path, '/Items/B/PlaybackInfo');
+    expect((negotiations.single.data as Map)['StartTimeTicks'], 0);
+    void completeStatus(int query, Object data) {
+      final (request, handler) = states[query];
+      handler.resolve(_response(request, data));
+    }
+
+    completeStatus(0, _sharedMultipartStatus(fixture));
+    await tester.pumpAndSettle();
+    expect(negotiations, hasLength(1));
+    expect(find.byType(MultipartOptions), findsNothing);
+
+    Future<void> openDrawer(int expectedQueries) async {
+      final partButton = find
+          .widgetWithText(TextButton, 'Part $expectedQueries/3')
+          .hitTestable();
+      if (partButton.evaluate().isEmpty) {
+        await tester.tapAt(
+          tester.getTopLeft(find.byKey(const ValueKey('player-video'))) +
+              const Offset(30, 140),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      await tester.tap(partButton);
+      await _settleFixture(
+        tester,
+        () =>
+            states.length == expectedQueries &&
+            find.byType(MultipartOptions).evaluate().isNotEmpty,
+        describe: () =>
+            'status requests ${states.length}; '
+            'panel ${find.byType(MultipartOptions).evaluate().length}; '
+            'session ${api.isSessionActive}; offline ${api.browseState.offline}',
+      );
+      await tester.pumpAndSettle();
+      expect(states, hasLength(expectedQueries));
+      expect(find.text('正在获取观看状态…'), findsOneWidget);
+    }
+
+    await openDrawer(2);
+    Finder playingLabel(String part) =>
+        find.descendant(of: _part(part), matching: find.text('正在播放 · 0:00'));
+    expect(playingLabel('B'), findsOneWidget);
+    await engines.single.pause();
+    await tester.pump();
+    expect(playingLabel('B'), findsNothing);
+    await engines.single.play();
+    await tester.pump();
+    expect(playingLabel('B'), findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(_part('C')), alignment: .5);
+    await tester.pump();
+    await tester.tap(_part('C').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从第 3 段播放'));
+    await _settleFixture(
+      tester,
+      () => engines.length == 2 && engines.last.openedUri != null,
+    );
+    expect(engines.last.openedUri!.path, contains('/Videos/C/'));
+    await tester.pumpAndSettle();
+    await openDrawer(3);
+    completeStatus(1, _sharedMultipartStatus(fixture));
+    await tester.pumpAndSettle();
+    expect(find.text('当前服务器未按分段独立区分观看状态'), findsNothing);
+    expect(playingLabel('C'), findsOneWidget);
+    completeStatus(2, _independentMultipartStatus(fixture));
+    await _settleFixture(tester, () => find.text('已播放').evaluate().isNotEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await _settleFixture(
+      tester,
+      () => find.byType(PlayerScreen).evaluate().isEmpty,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('late C resume preserves the B selection and queue draft', (
+    tester,
+  ) async {
+    final preferences = SharedPreferencesAsyncTestBackend.install();
+    addTearDown(preferences.restore);
+    final fixture = _MultipartFixture();
+    late RequestInterceptorHandler pending;
+    late RequestOptions statusRequest;
+    final api = _api((options, handler) {
+      if (options.queryParameters.containsKey('Ids')) {
+        pending = handler;
+        statusRequest = options;
+        return;
+      }
+      handler.resolve(_response(options, fixture.response(options.path)));
+    });
+    addTearDown(api.dispose);
+    final root = EmbyItem.fromJson(fixture.detail('A'));
+    await tester.runAsync(() async {
+      final media = await api.findMultipartMedia(root);
+      await _saveCResume(api, media);
+    });
+    await _openMultipartFixture(tester, api, root);
+    await tester.tap(_part('B'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑队列'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('edit-A')),
+        matching: find.byType(Checkbox),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('已选 2 段'), findsOneWidget);
+    pending.resolve(_response(statusRequest, _sharedMultipartStatus(fixture)));
+    await _settleFixture(
+      tester,
+      () => find.text('续播第 3 段 · 4:00').evaluate().isNotEmpty,
+    );
+    expect(find.text('已选 2 段'), findsOneWidget);
+    await tester.tap(find.text('使用这个队列'));
+    await _settleFixture(
+      tester,
+      () => find.text('续播第 3 段 · 4:00').evaluate().isNotEmpty,
+    );
+    expect(_part('A'), findsNothing);
+    expect(tester.widget<ListTile>(_part('B')).selected, isTrue);
+    expect(tester.widget<ListTile>(_part('C')).selected, isFalse);
+    expect(find.text('本机续播 · 4:00'), findsOneWidget);
+    expect(find.text('观看状态未确认'), findsNothing);
+    expect(find.byType(PlayerScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('detail opens its ready manifest and shares one status query', (
+    tester,
+  ) async {
+    final preferences = SharedPreferencesAsyncTestBackend.install();
+    addTearDown(preferences.restore);
+    final fixture = _MultipartFixture();
+    late RequestInterceptorHandler pending;
+    late RequestOptions statusRequest;
+    var requests = 0;
+    final api = _api((options, handler) {
+      if (options.queryParameters.containsKey('Ids')) {
+        requests++;
+        pending = handler;
+        statusRequest = options;
+        return;
+      }
+      handler.resolve(_response(options, fixture.response(options.path)));
+    });
+    addTearDown(api.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemDetailScreen(
+          api: api,
+          initialItem: EmbyItem.fromJson(fixture.detail('A')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    final download = find.byTooltip('下载分段媒体');
+    await tester.ensureVisible(download);
+    await tester.tap(download);
+    await tester.pump();
+    expect(find.text('暂不支持分段媒体整组离线下载'), findsOneWidget);
+    final options = find.text('播放选项');
+    await tester.ensureVisible(options);
+    await tester.tap(options);
+    await tester.pumpAndSettle();
+    expect(_part('B'), findsOneWidget);
+    expect(requests, 1);
+    pending.resolve(
+      _response(statusRequest, _independentMultipartStatus(fixture)),
+    );
+    await _settleFixture(tester, () => find.text('已播放').evaluate().isNotEmpty);
+    expect(
+      find.descendant(of: _part('A'), matching: find.text('已播放')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: _part('B'), matching: find.text('观看中 · 2:00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: _part('C'), matching: find.text('状态未知')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('closing and reopening multipart options ignores old results', (
+    tester,
+  ) async {
+    final preferences = SharedPreferencesAsyncTestBackend.install();
+    addTearDown(preferences.restore);
+    final fixture = _MultipartFixture();
+    final pending = <(RequestOptions, RequestInterceptorHandler)>[];
+    final api = _api((options, handler) {
+      if (options.queryParameters.containsKey('Ids')) {
+        pending.add((options, handler));
+        return;
+      }
+      handler.resolve(_response(options, fixture.response(options.path)));
+    });
+    addTearDown(api.dispose);
+    await _openMultipartFixture(
+      tester,
+      api,
+      EmbyItem.fromJson(fixture.detail('A')),
+    );
+    Navigator.of(tester.element(find.byType(MultipartOptions))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开样片'));
+    await tester.pumpAndSettle();
+    expect(pending, hasLength(2));
+    final (oldOptions, oldHandler) = pending.first;
+    oldHandler.resolve(_response(oldOptions, _sharedMultipartStatus(fixture)));
+    await tester.pumpAndSettle();
+    expect(find.text('正在获取观看状态…'), findsOneWidget);
+    expect(find.text('当前服务器未按分段独立区分观看状态'), findsNothing);
+    final (options, handler) = pending.last;
+    handler.resolve(_response(options, _independentMultipartStatus(fixture)));
+    await _settleFixture(tester, () => find.text('已播放').evaluate().isNotEmpty);
+    expect(find.text('已播放'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'authentication failure on multipart state prevents online play',
+    (tester) async {
+      final preferences = SharedPreferencesAsyncTestBackend.install();
+      addTearDown(preferences.restore);
+      final fixture = _MultipartFixture();
+      var expired = false;
+      final api = _api((options, handler) {
+        if (options.queryParameters.containsKey('Ids')) {
+          handler.reject(_httpError(options, 401));
+          return;
+        }
+        if (options.path.endsWith('/PlaybackInfo')) {
+          fail('An expired account must not negotiate playback');
+        }
+        handler.resolve(_response(options, fixture.response(options.path)));
+      }, onSessionExpired: () => expired = true);
+      addTearDown(api.dispose);
+      await _openMultipartFixture(
+        tester,
+        api,
+        EmbyItem.fromJson(fixture.detail('A')),
+      );
+      expect(expired, isTrue);
+      await tester.tap(find.text('从第 1 段播放'));
+      await tester.pumpAndSettle();
+      expect(find.text('登录已失效，请重新登录'), findsOneWidget);
+      expect(find.byType(PlayerScreen), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'same A/B manifest retry revalidates completeness and ignores old status',
+    (tester) async {
+      final preferences = SharedPreferencesAsyncTestBackend.install();
+      addTearDown(preferences.restore);
+      final fixture = _MultipartFixture();
+      var complete = false;
+      late RequestInterceptorHandler pending;
+      late RequestOptions oldStatus;
+      var queries = 0;
+      final api = _api((options, handler) {
+        final path = options.path;
+        if (options.queryParameters.containsKey('Ids')) {
+          if (++queries == 1) {
+            pending = handler;
+            oldStatus = options;
+            return;
+          }
+          handler.resolve(
+            _response(
+              options,
+              _independentMultipartStatus(fixture, ids: ['A', 'B']),
+            ),
+          );
+          return;
+        }
+        final Object data = switch (path) {
+          '/Users/user-1/Items/A' => fixture.detail(
+            'A',
+          )..['PartCount'] = complete ? 2 : 3,
+          '/Videos/A/AdditionalParts' => {
+            'Items': [fixture.detail('B')],
+          },
+          _ => fixture.response(path),
+        };
+        handler.resolve(_response(options, data));
+      });
+      addTearDown(api.dispose);
+      final root = EmbyItem.fromJson(fixture.detail('A'));
+      final second = EmbyItem.fromJson(fixture.detail('B'));
+      final previous = MultipartMedia(root: root, parts: [root, second]);
+      await tester.runAsync(
+        () => api.multipartHistory.save(
+          MultipartSelection(
+            media: previous,
+            mode: MultipartMode.custom,
+            queue: [second, root],
+          ),
+          'source-B',
+          observedSharedPosition: const Duration(minutes: 4),
+        ),
+      );
+      await _openMultipartFixture(tester, api, root);
+      expect(find.text('分段清单尚未确认'), findsOneWidget);
+      expect(_part('A'), findsOneWidget);
+      expect(_part('B'), findsOneWidget);
+      expect(find.text('续播第 2 段 · 4:00'), findsNothing);
+      complete = true;
+      await tester.tap(find.text('重试'));
+      await _settleFixture(
+        tester,
+        () =>
+            find.text('从第 1 段播放').evaluate().isNotEmpty &&
+            find.text('已播放').evaluate().isNotEmpty,
+      );
+      pending.resolve(_response(oldStatus, {'Items': []}));
+      await tester.pumpAndSettle();
+      expect(find.text('暂无法确认各段独立观看状态'), findsNothing);
+      expect(find.text('已播放'), findsOneWidget);
+      expect(find.text('续播第 2 段 · 4:00'), findsOneWidget);
+      expect(queries, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final changed in ['版本', '时长']) {
+    testWidgets('manifest retry removes C resume after a $changed change', (
+      tester,
+    ) async {
+      final preferences = SharedPreferencesAsyncTestBackend.install();
+      addTearDown(preferences.restore);
+      final fixture = _MultipartFixture();
+      var refreshed = false;
+      var queries = 0;
+      final api = _api((options, handler) {
+        if (options.queryParameters.containsKey('Ids')) {
+          queries++;
+          handler.resolve(_response(options, _sharedMultipartStatus(fixture)));
+          return;
+        }
+        if (options.path == '/Videos/B/AdditionalParts' && refreshed) {
+          final source = fixture.source('C');
+          if (changed == '版本') {
+            source['Id'] = 'new-source-C';
+          } else {
+            source['RunTimeTicks'] = 2400000000;
+          }
+          final file = fixture.detail('C')..['MediaSources'] = [source];
+          handler.resolve(
+            _response(options, {
+              'Items': [file],
+            }),
+          );
+          return;
+        }
+        handler.resolve(_response(options, fixture.response(options.path)));
+      });
+      addTearDown(api.dispose);
+      final root = EmbyItem.fromJson(fixture.detail('A'));
+      await tester.runAsync(() async {
+        final media = await api.findMultipartMedia(root);
+        await _saveCResume(api, media);
+      });
+      await _openMultipartFixture(tester, api, root);
+      await _settleFixture(
+        tester,
+        () => find.text('续播第 3 段 · 4:00').evaluate().isNotEmpty,
+      );
+      refreshed = true;
+      await tester.tap(find.byTooltip('刷新分段清单'));
+      await tester.pump();
+      expect(find.text('续播第 3 段 · 4:00'), findsNothing);
+      await _settleFixture(
+        tester,
+        () =>
+            queries == 2 &&
+            find.text('当前服务器未按分段独立区分观看状态').evaluate().isNotEmpty,
+      );
+      expect(find.text('续播第 3 段 · 4:00'), findsNothing);
+      await tester.tap(_part('C'));
+      await tester.pumpAndSettle();
+      expect(find.text('从第 3 段播放'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final (variant, message) in [
+    ('shared', '当前服务器未按分段独立区分观看状态'),
+    ('partial', '暂无法确认各段独立观看状态'),
+    ('zero', '暂无法确认各段独立观看状态'),
+    ('equal with different dates', '暂无法确认各段独立观看状态'),
+    ('failed', '暂无法获取观看状态'),
+  ]) {
+    testWidgets('multipart state reports $variant without local history', (
+      tester,
+    ) async {
+      final preferences = SharedPreferencesAsyncTestBackend.install();
+      addTearDown(preferences.restore);
+      final fixture = _MultipartFixture();
+      final api = _api((options, handler) {
+        if (options.queryParameters.containsKey('Ids')) {
+          if (variant == 'failed') {
+            handler.reject(_httpError(options, 503));
+            return;
+          }
+          final data = switch (variant) {
+            'shared' => _sharedMultipartStatus(fixture),
+            'partial' => _independentMultipartStatus(fixture, ids: ['B']),
+            _ => {
+              'Items': [
+                for (final (index, id) in ['A', 'B', 'C'].indexed)
+                  {
+                    ...fixture.detail(id),
+                    'UserData': {
+                      'PlaybackPositionTicks': variant == 'zero'
+                          ? 0
+                          : 1200000000,
+                      'LastPlayedDate': '2026-12-03T0$index:00:00Z',
+                    },
+                  },
+              ],
+            },
+          };
+          handler.resolve(_response(options, data));
+          return;
+        }
+        handler.resolve(_response(options, fixture.response(options.path)));
+      });
+      addTearDown(api.dispose);
+      await _openMultipartFixture(
+        tester,
+        api,
+        EmbyItem.fromJson(fixture.detail('A')),
+      );
+      await _settleFixture(
+        tester,
+        () => find.text(message).evaluate().isNotEmpty,
+      );
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('已播放'), findsNothing);
+      expect(find.text('未播放'), findsNothing);
+      expect(find.textContaining('续播第'), findsNothing);
+      expect(find.text('从第 1 段播放'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('retains a confirmed C resume when Emby returns no rows', (
     tester,
   ) async {
@@ -1417,6 +1969,71 @@ Future<void> _settleFixture(
     'Playback route did not reach the expected state. ${describe?.call() ?? ''}',
   );
 }
+
+Finder _part(String id) => find.byKey(ValueKey('part-$id'));
+
+Future<void> _openMultipartFixture(
+  WidgetTester tester,
+  EmbyApi api,
+  EmbyItem item,
+) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => openMediaPlayback(context, api: api, item: item),
+            child: const Text('打开样片'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('打开样片'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _saveCResume(EmbyApi api, MultipartMedia media) =>
+    api.multipartHistory.save(
+      MultipartSelection(
+        media: media,
+        mode: MultipartMode.custom,
+        queue: [media.parts.last, media.root],
+      ),
+      'source-C',
+      observedSharedPosition: const Duration(minutes: 4),
+    );
+
+Object _sharedMultipartStatus(_MultipartFixture fixture) => {
+  'Items': [
+    for (final id in ['A', 'B', 'C'])
+      {
+        ...fixture.detail(id),
+        'UserData': {
+          'PlaybackPositionTicks': 1200000000,
+          'LastPlayedDate': '2026-12-03T01:00:00Z',
+        },
+      },
+  ],
+};
+
+Object _independentMultipartStatus(
+  _MultipartFixture fixture, {
+  List<String> ids = const ['A', 'B', 'C'],
+}) => {
+  'Items': [
+    for (final (index, id) in ids.indexed)
+      {
+        ...fixture.detail(id),
+        'UserData': {
+          'Key': 'data-$id',
+          if (id != 'C') 'Played': id == 'A',
+          if (id != 'C') 'PlaybackPositionTicks': 1200000000,
+          'LastPlayedDate': '2026-12-03T0$index:00:00Z',
+        },
+      },
+  ],
+};
 
 class _MultipartFixture {
   _MultipartFixture({this.container = 'mp4'});

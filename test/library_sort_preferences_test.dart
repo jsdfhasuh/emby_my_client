@@ -85,6 +85,109 @@ void main() {
     expect(await store.load(_firstScope, _libraryA), _playCountDescending);
   });
 
+  test('unknown densities fall back to auto without dropping sorting', () {
+    expect(
+      LibrarySortPreference.fromJson({
+        ..._playCountDescending.toJson(),
+        'density': 'future-value',
+      }),
+      _playCountDescending,
+    );
+  });
+
+  test('legacy density does not migrate to any root library', () async {
+    final store = SharedPreferencesLibrarySortPreferenceStore(
+      preferences: backend.preferences,
+    );
+    final oldKey = 'library.${_firstScope.databaseKey}.density';
+    final otherKey = 'library.${_secondUserScope.databaseKey}.density';
+    await backend.preferences.setString(oldKey, 'compact');
+    await backend.preferences.setString(otherKey, 'standard');
+    await store.updateSort(_firstScope, _libraryA, _playCountDescending);
+
+    expect(await store.load(_firstScope, _libraryA), _playCountDescending);
+    expect(await store.load(_firstScope, _libraryB), isNull);
+    expect(await backend.preferences.getString(oldKey), isNull);
+    expect(await backend.preferences.getString(otherKey), 'standard');
+  });
+
+  test(
+    'interleaved sort and view writes retain their respective last value',
+    () async {
+      final memory = MemoryLibrarySortPreferenceStore();
+      final shared = SharedPreferencesLibrarySortPreferenceStore(
+        preferences: backend.preferences,
+      );
+      for (final store in [memory, shared]) {
+        await Future.wait([
+          store.updateSort(_firstScope, _libraryA, _playCountDescending),
+          store.updateDensity(
+            _firstScope,
+            _libraryA,
+            LibraryViewDensity.landscape,
+          ),
+          store.updateSort(_firstScope, _libraryA, _dateAddedAscending),
+        ]);
+        expect(
+          await store.load(_firstScope, _libraryA),
+          _dateAddedAscending.copyWith(density: LibraryViewDensity.landscape),
+        );
+        await Future.wait([
+          store.updateDensity(
+            _firstScope,
+            _libraryA,
+            LibraryViewDensity.details,
+          ),
+          store.updateSort(_firstScope, _libraryA, _playCountDescending),
+          store.updateDensity(
+            _firstScope,
+            _libraryA,
+            LibraryViewDensity.poster,
+          ),
+          store.updateDensity(
+            _firstScope,
+            _libraryB,
+            LibraryViewDensity.compact,
+          ),
+          store.updateDensity(
+            _secondUserScope,
+            _libraryA,
+            LibraryViewDensity.landscape,
+          ),
+        ]);
+        expect(
+          await store.load(_firstScope, _libraryA),
+          _playCountDescending.copyWith(density: LibraryViewDensity.poster),
+        );
+        await store.updateSort(
+          _firstScope,
+          _libraryA,
+          defaultLibrarySortPreference,
+        );
+        expect(
+          await store.load(_firstScope, _libraryA),
+          defaultLibrarySortPreference.copyWith(
+            density: LibraryViewDensity.poster,
+          ),
+        );
+        await store.updateDensity(
+          _firstScope,
+          _libraryA,
+          LibraryViewDensity.auto,
+        );
+        expect(await store.load(_firstScope, _libraryA), isNull);
+        expect(
+          (await store.load(_firstScope, _libraryB))?.density,
+          LibraryViewDensity.compact,
+        );
+        expect(
+          (await store.load(_secondUserScope, _libraryA))?.density,
+          LibraryViewDensity.landscape,
+        );
+      }
+    },
+  );
+
   test('invalid root tabs fall back to media without discarding sorting', () {
     for (final scope in ['unknown', 'facet', 42]) {
       expect(

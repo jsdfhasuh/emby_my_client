@@ -11,6 +11,7 @@ import 'package:emby_my_client/settings/library_category_settings.dart';
 import 'package:emby_my_client/settings/library_sort_preferences.dart';
 import 'package:emby_my_client/ui/home_screen.dart';
 import 'package:emby_my_client/ui/library_screen.dart';
+import 'package:emby_my_client/ui/widgets/media_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -403,7 +404,74 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('directory pages do not persist temporary sorting', (
+  testWidgets(
+    'known directory shares the library view and parent restores it',
+    (tester) async {
+      final store = MemoryLibrarySortPreferenceStore();
+      final api = _SortApi(directoryItems: [_folder]);
+      await store.updateDensity(
+        _scope,
+        _library.id,
+        LibraryViewDensity.landscape,
+      );
+      await store.updateDensity(
+        _scope,
+        'other-library',
+        LibraryViewDensity.compact,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LibraryScreen(
+            api: api,
+            sortPreferenceStore: store,
+            categorySettings: _allCategories,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_library.name));
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaLandscapeCard), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('library-section-directories')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('library-group-${_folder.id}')));
+      await tester.pumpAndSettle();
+      expect(_activeDensity(tester), LibraryViewDensity.landscape);
+      expect(
+        find.byKey(const ValueKey('library-directory-breadcrumbs')),
+        findsOneWidget,
+      );
+      await _selectDensity(tester, LibraryViewDensity.details);
+      expect(find.byKey(ValueKey('library-item-${_movie.id}')), findsOneWidget);
+      expect(
+        (await store.load(_scope, _library.id))?.density,
+        LibraryViewDensity.details,
+      );
+      expect(await store.load(_scope, _folder.id), isNull);
+      expect(
+        (await store.load(_scope, 'other-library'))?.density,
+        LibraryViewDensity.compact,
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(_activeDensity(tester), LibraryViewDensity.details);
+      await _reset(tester);
+      expect(_activeDensity(tester), LibraryViewDensity.details);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_library.name));
+      await tester.pumpAndSettle();
+      expect(_activeDensity(tester), LibraryViewDensity.details);
+      expect(find.byType(MediaLandscapeCard), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await api.dispose();
+    },
+  );
+
+  testWidgets('unknown-root directories do not persist sorting or view', (
     tester,
   ) async {
     final store = MemoryLibrarySortPreferenceStore();
@@ -412,7 +480,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(useMaterial3: true),
-        home: LibraryBrowseScreen.directory(api: api, view: _library),
+        home: LibraryBrowseScreen.directory(
+          api: api,
+          view: _folder,
+          sortPreferenceStore: store,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -423,7 +495,40 @@ void main() {
       find.byKey(const ValueKey('library-sort-direction-button')),
     );
     await tester.pumpAndSettle();
+    await _selectDensity(tester, LibraryViewDensity.details);
+    expect(_activeDensity(tester), LibraryViewDensity.details);
+    expect(await store.load(_scope, _folder.id), isNull);
     expect(await store.load(_scope, _library.id), isNull);
+  });
+
+  testWidgets('category index hides density while the facet shares it', (
+    tester,
+  ) async {
+    final store = MemoryLibrarySortPreferenceStore();
+    final api = _SortApi(genres: [_genre]);
+    await store.updateDensity(
+      _scope,
+      _library.id,
+      LibraryViewDensity.landscape,
+    );
+    await tester.pumpWidget(_rootApp(api, store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-section-genres')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('library-density-button')), findsNothing);
+    await tester.tap(find.byKey(ValueKey('library-group-${_genre.id}')));
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaLandscapeCard), findsOneWidget);
+    await _selectDensity(tester, LibraryViewDensity.poster);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-section-media')));
+    await tester.pumpAndSettle();
+    expect(_activeDensity(tester), LibraryViewDensity.poster);
+    expect(find.byType(MediaPosterCard), findsOneWidget);
+    expect(await store.load(_scope, _genre.id), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await api.dispose();
   });
 
   testWidgets('facet pages do not persist temporary sorting', (tester) async {
@@ -586,13 +691,37 @@ Future<void> _reset(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-class _FailingSortPreferenceStore implements LibrarySortPreferenceStore {
+LibraryViewDensity? _activeDensity(WidgetTester tester) => tester
+    .widget<PopupMenuButton<LibraryViewDensity>>(
+      find.byKey(const ValueKey('library-density-button')),
+    )
+    .initialValue;
+
+Future<void> _selectDensity(
+  WidgetTester tester,
+  LibraryViewDensity density,
+) async {
+  final button = find.byKey(const ValueKey('library-density-button'));
+  if (button.hitTestable().evaluate().isEmpty) {
+    await tester.drag(
+      find.byKey(const ValueKey('library-toolbar-scroll')),
+      const Offset(-280, 0),
+    );
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(ValueKey('library-density-${density.name}')));
+  await tester.pumpAndSettle();
+}
+
+class _FailingSortPreferenceStore extends MemoryLibrarySortPreferenceStore {
   @override
   Future<LibrarySortPreference?> load(ServerScope scope, String libraryId) =>
       Future<LibrarySortPreference?>.error(StateError('fixture'));
 
   @override
-  Future<void> save(
+  Future<void> updateSort(
     ServerScope scope,
     String libraryId,
     LibrarySortPreference preference,
@@ -607,7 +736,7 @@ class _FailingSortPreferenceStore implements LibrarySortPreferenceStore {
       Future<void>.error(StateError('fixture'));
 }
 
-class _DelayedSortPreferenceStore implements LibrarySortPreferenceStore {
+class _DelayedSortPreferenceStore extends MemoryLibrarySortPreferenceStore {
   final List<Completer<LibrarySortPreference?>> _pendingLoads = [];
   int loadCalls = 0;
 
@@ -653,9 +782,15 @@ class _CountingNavigatorObserver extends NavigatorObserver {
 }
 
 class _SortApi extends EmbyApi {
-  _SortApi({this.library = _library}) : super(_session, dio: Dio());
+  _SortApi({
+    this.library = _library,
+    this.directoryItems = const [_movie],
+    this.genres = const [],
+  }) : super(_session, dio: Dio());
 
   final EmbyItem library;
+  final List<EmbyItem> directoryItems;
+  final List<EmbyItem> genres;
   final List<_MediaCall> mediaCalls = [];
   final List<_MediaCall> directoryCalls = [];
 
@@ -676,8 +811,11 @@ class _SortApi extends EmbyApi {
     LibraryContentProfile profile = LibraryContentProfile.unknown,
     int startIndex = 0,
     int limit = 60,
-  }) async =>
-      const EmbyItemPage(items: [], rawItemCount: 0, totalRecordCount: 0);
+  }) async => EmbyItemPage(
+    items: genres,
+    rawItemCount: genres.length,
+    totalRecordCount: genres.length,
+  );
 
   @override
   Future<EmbyItemPage> getLibraryTags({
@@ -724,10 +862,11 @@ class _SortApi extends EmbyApi {
     directoryCalls.add(
       _MediaCall(sortBy: sortBy, sortOrder: sortOrder, parentId: parentId),
     );
-    return const EmbyItemPage(
-      items: [_movie],
-      rawItemCount: 1,
-      totalRecordCount: 1,
+    final items = parentId == _folder.id ? const [_movie] : directoryItems;
+    return EmbyItemPage(
+      items: items,
+      rawItemCount: items.length,
+      totalRecordCount: items.length,
     );
   }
 }
@@ -771,6 +910,26 @@ const _movie = EmbyItem(
   id: 'movie-1',
   name: 'Test Movie',
   type: 'Movie',
+  imageTags: {},
+  backdropImageTags: [],
+  genres: [],
+  userData: EmbyUserData(),
+);
+
+const _folder = EmbyItem(
+  id: 'folder-1',
+  name: 'Test Folder',
+  type: 'Folder',
+  imageTags: {},
+  backdropImageTags: [],
+  genres: [],
+  userData: EmbyUserData(),
+);
+
+const _genre = EmbyItem(
+  id: 'genre-1',
+  name: 'Action',
+  type: 'Genre',
   imageTags: {},
   backdropImageTags: [],
   genres: [],

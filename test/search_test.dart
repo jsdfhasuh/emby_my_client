@@ -3,8 +3,14 @@ import 'package:emby_my_client/core/server_scope.dart';
 import 'package:emby_my_client/data/emby_api.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/search/search_history_store.dart';
+import 'package:emby_my_client/ui/library_screen.dart';
+import 'package:emby_my_client/ui/person_detail_screen.dart';
 import 'package:emby_my_client/ui/search_screen.dart';
 import 'package:emby_my_client/ui/photos/photo_viewer_screen.dart';
+import 'package:emby_my_client/ui/widgets/library_directory_entry_card.dart';
+import 'package:emby_my_client/ui/widgets/library_mixed_entry_card.dart';
+import 'package:emby_my_client/ui/widgets/library_photo_card.dart';
+import 'package:emby_my_client/ui/widgets/person_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -355,7 +361,203 @@ void main() {
 
     expect(find.byType(PhotoViewerScreen), findsOneWidget);
   });
+
+  testWidgets('all media results share a grid and keep server order', (
+    tester,
+  ) async {
+    final api = _api((options, handler) {
+      if (options.path == '/Persons') {
+        handler.resolve(_noPeople(options));
+        return;
+      }
+      handler.resolve(
+        _page(options, [
+          _namedResult('film-a', '电影 A', 'Movie'),
+          _namedResult('video-a', '视频 A', 'Video'),
+          _namedResult('film-b', '电影 B', 'Movie'),
+          _namedResult('video-b', '视频 B', 'Video'),
+        ]),
+      );
+    });
+    await _openSearch(tester, api);
+
+    expect(find.byType(SliverGrid), findsOneWidget);
+    expect(
+      tester
+          .widgetList<LibraryMixedEntryCard>(find.byType(LibraryMixedEntryCard))
+          .map((card) => card.item.id),
+      ['film-a', 'video-a', 'film-b', 'video-b'],
+    );
+    final first = tester.getTopLeft(find.text('电影 A'));
+    final second = tester.getTopLeft(find.text('视频 A'));
+    expect(second.dy, closeTo(first.dy, 1));
+    expect(second.dx, greaterThan(first.dx));
+  });
+
+  testWidgets('mixed search opens a paged photo sequence and directory', (
+    tester,
+  ) async {
+    final cursors = <int>[];
+    final api = _api((options, handler) {
+      if (options.path == '/Persons') {
+        handler.resolve(_noPeople(options));
+        return;
+      }
+      if (options.queryParameters.containsKey('SearchTerm')) {
+        final start = options.queryParameters['StartIndex'] as int;
+        cursors.add(start);
+        handler.resolve(
+          _page(
+            options,
+            start == 0
+                ? [
+                    _namedResult('a', '照片 A', 'Photo'),
+                    _namedResult('v', '视频', 'Video'),
+                    _namedResult('b', '照片 B', 'Photo'),
+                    _namedResult('f', '目录 F', 'Folder'),
+                    for (var index = 4; index < 60; index++) _resultItem(index),
+                  ]
+                : [_namedResult('c', '照片 C', 'Photo')],
+            total: 61,
+          ),
+        );
+        return;
+      }
+      handler.resolve(_page(options, []));
+    });
+    await _openSearch(tester, api);
+    expect(find.byType(LibraryPhotoCard), findsNWidgets(2));
+    expect(find.byType(LibraryDirectoryEntryCard), findsOneWidget);
+    await tester.tap(find.text('照片 B'));
+    await tester.pumpAndSettle();
+    final viewer = find.byType(PhotoViewerScreen);
+    expect(
+      find.descendant(of: viewer, matching: find.text('照片 B')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('上一个'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: viewer, matching: find.text('照片 A')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('下一个'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('下一个'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: viewer, matching: find.text('照片 C')),
+      findsOneWidget,
+    );
+    expect(cursors, [0, 60]);
+    Navigator.of(tester.element(viewer)).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('目录 F'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LibraryBrowseScreen), findsOneWidget);
+    expect(cursors, [0, 60]);
+  });
+
+  testWidgets('people paginate and retry independently and open works', (
+    tester,
+  ) async {
+    final peopleCursors = <int>[];
+    final mediaCursors = <int>[];
+    final works = <Object?>[];
+    final api = _api((options, handler) {
+      if (options.path == '/Persons') {
+        final start = options.queryParameters['StartIndex'] as int;
+        peopleCursors.add(start);
+        if (start == 60 && peopleCursors.length == 2) {
+          handler.reject(
+            DioException(
+              requestOptions: options,
+              type: DioExceptionType.badResponse,
+              response: Response(requestOptions: options, statusCode: 503),
+            ),
+          );
+          return;
+        }
+        handler.resolve(
+          _page(
+            options,
+            start == 0
+                ? [
+                    _namedResult('invalid', '无关条目', 'Movie'),
+                    for (var index = 1; index < 60; index++)
+                      _namedResult('person-$index', '人物 $index', 'Person'),
+                  ]
+                : [
+                    {'Id': 'person-60', 'Name': '人物 60'},
+                  ],
+            total: 61,
+          ),
+        );
+        return;
+      }
+      if (options.queryParameters.containsKey('SearchTerm')) {
+        mediaCursors.add(options.queryParameters['StartIndex'] as int);
+        handler.resolve(_page(options, [_namedResult('m', '结果', 'Movie')]));
+        return;
+      }
+      works.add(options.queryParameters['PersonIds']);
+      handler.resolve(_page(options, []));
+    });
+    await _openSearch(tester, api);
+    expect(find.byType(PersonAvatar), findsWidgets);
+    expect(find.text('无关条目'), findsNothing);
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(peopleCursors, [0, 60]);
+    await tester.tap(find.text('重试人物搜索'));
+    await tester.pumpAndSettle();
+    expect(peopleCursors, [0, 60, 60]);
+    expect(mediaCursors, [0]);
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('人物 60'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PersonDetailScreen), findsOneWidget);
+    expect(works, contains('person-60'));
+  });
 }
+
+Future<void> _openSearch(WidgetTester tester, EmbyApi api) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: SearchScreen(api: api, historyStore: MemorySearchHistoryStore()),
+      ),
+    ),
+  );
+  await tester.enterText(find.byType(TextField), '相关性');
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  await tester.pumpAndSettle();
+}
+
+Response<dynamic> _page(
+  RequestOptions options,
+  List<Map<String, dynamic>> items, {
+  int? total,
+}) => Response(
+  requestOptions: options,
+  statusCode: 200,
+  data: {'Items': items, 'TotalRecordCount': total ?? items.length},
+);
+
+Map<String, dynamic> _namedResult(String id, String name, String type) => {
+  'Id': id,
+  'Name': name,
+  'Type': type,
+};
 
 Response<dynamic> _noPeople(RequestOptions options) => Response(
   requestOptions: options,

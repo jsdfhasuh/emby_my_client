@@ -13,6 +13,7 @@ class EmbyImage extends StatelessWidget {
     this.icon = Icons.movie_outlined,
     this.alignment = Alignment.center,
     this.fadeInDuration = const Duration(milliseconds: 180),
+    this.showFullArtwork = false,
   });
 
   final EmbyImageRequest? request;
@@ -20,6 +21,7 @@ class EmbyImage extends StatelessWidget {
   final IconData icon;
   final Alignment alignment;
   final Duration fadeInDuration;
+  final bool showFullArtwork;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +53,20 @@ class EmbyImage extends StatelessWidget {
           fit: fit,
           alignment: alignment,
           fadeInDuration: fadeInDuration,
+          imageBuilder: showFullArtwork
+              ? (context, provider) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image(
+                      image: provider,
+                      fit: BoxFit.cover,
+                      color: const Color(0x99000000),
+                      colorBlendMode: BlendMode.srcATop,
+                    ),
+                    Image(image: provider, fit: BoxFit.contain),
+                  ],
+                )
+              : null,
           placeholder: (_, _) => placeholder,
           errorWidget: (_, _, _) => Tooltip(
             message: '图片未缓存或暂不可用',
@@ -164,6 +180,12 @@ class MediaPosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final primaryRatio = item.primaryImageAspectRatio;
+    final showFullArtwork =
+        imageRequest?.uri.pathSegments.lastOrNull?.toLowerCase() == 'primary' &&
+        primaryRatio != null &&
+        primaryRatio.isFinite &&
+        primaryRatio >= 1.15;
     return SizedBox(
       width: width,
       child: InkWell(
@@ -182,6 +204,7 @@ class MediaPosterCard extends StatelessWidget {
                   children: [
                     EmbyImage(
                       request: imageRequest,
+                      showFullArtwork: showFullArtwork,
                       icon: item.isFolder
                           ? Icons.folder_outlined
                           : Icons.movie_outlined,

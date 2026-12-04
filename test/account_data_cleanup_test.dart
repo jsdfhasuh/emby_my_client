@@ -20,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'shared_preferences_async_test_backend.dart';
+
 void main() {
   setUpAll(sqfliteFfiInit);
 
@@ -98,8 +100,10 @@ void main() {
       await secondFile.writeAsBytes([2]);
 
       final downloadSettings = MemoryDownloadSettingsStore();
-      final librarySettings = MemoryLibraryCategorySettingsStore();
-      final sortPreferences = MemoryLibrarySortPreferenceStore();
+      final preferences = SharedPreferencesAsyncTestBackend.install();
+      addTearDown(preferences.restore);
+      final librarySettings = SharedPreferencesLibraryCategorySettingsStore();
+      final sortPreferences = SharedPreferencesLibrarySortPreferenceStore();
       final searchHistory = MemorySearchHistoryStore();
       final playbackSettings = PlaybackSettingsRepository();
       final subtitlePreferences = SubtitlePreferencesRepository(
@@ -124,11 +128,17 @@ void main() {
       );
       await librarySettings.save(
         _firstScope,
-        const LibraryCategorySettings(showMovies: true),
+        const LibraryCategorySettings(
+          showMovies: true,
+          showHomeSpotlight: false,
+        ),
       );
       await librarySettings.save(
         _secondScope,
-        const LibraryCategorySettings(showSeries: true),
+        const LibraryCategorySettings(
+          showSeries: true,
+          showHomeSpotlight: false,
+        ),
       );
       await sortPreferences.save(
         _firstScope,
@@ -136,6 +146,7 @@ void main() {
         const LibrarySortPreference(
           sortBy: LibrarySortBy.playCount,
           sortOrder: LibrarySortOrder.descending,
+          density: LibraryViewDensity.landscape,
         ),
       );
       await sortPreferences.save(
@@ -144,8 +155,19 @@ void main() {
         const LibrarySortPreference(
           sortBy: LibrarySortBy.dateAdded,
           sortOrder: LibrarySortOrder.ascending,
+          density: LibraryViewDensity.poster,
         ),
       );
+      String legacyDensityKey(ServerScope scope) =>
+          'library.${scope.databaseKey}.density';
+      String spotlightKey(ServerScope scope) =>
+          'home.${scope.databaseKey}.spotlight';
+      for (final scope in [_firstScope, _secondScope]) {
+        await preferences.preferences.setString(
+          legacyDensityKey(scope),
+          'compact',
+        );
+      }
       await searchHistory.add(_firstScope, 'first query');
       await searchHistory.add(_secondScope, 'second query');
       await playbackSettings.patch(
@@ -175,6 +197,26 @@ void main() {
       );
 
       await cleanup.delete(scope: _firstScope, session: _firstSession);
+      expect(
+        await preferences.preferences.containsKey(
+          legacyDensityKey(_firstScope),
+        ),
+        isFalse,
+      );
+      expect(
+        await preferences.preferences.containsKey(
+          legacyDensityKey(_secondScope),
+        ),
+        isTrue,
+      );
+      expect(
+        await preferences.preferences.containsKey(spotlightKey(_firstScope)),
+        isFalse,
+      );
+      expect(
+        await preferences.preferences.getBool(spotlightKey(_secondScope)),
+        isFalse,
+      );
       expect(clearedImageScopes, [_firstScope]);
       expect(clearedConnectionScopes, [_firstScope]);
       expect(
@@ -211,6 +253,7 @@ void main() {
         const LibrarySortPreference(
           sortBy: LibrarySortBy.dateAdded,
           sortOrder: LibrarySortOrder.ascending,
+          density: LibraryViewDensity.poster,
         ),
       );
       expect(await searchHistory.load(_firstScope), isEmpty);
