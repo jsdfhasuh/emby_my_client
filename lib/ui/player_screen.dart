@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show FontFeature, ImageFilter;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
@@ -281,8 +281,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   late final _sleep = SleepTimerController(_onSleepElapsed);
   bool _pausedBySleep = false;
   bool? _syncSubtitles;
-  bool _showRemainingTime = false;
-  bool _timelineScrubbing = false;
   Widget? _playerSidePanel;
   VoidCallback? _closeSidePanel;
   ModalRoute<dynamic>? _narrowPanelRoute;
@@ -2385,7 +2383,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             _horizontalScrubSession?.cancel();
             _horizontalScrubSession = null;
             _seeking = false;
-            _timelineScrubbing = false;
             _viewport.reset();
             _heldRate = null;
             _videoAspect = null;
@@ -3678,13 +3675,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 child: _buildControls(),
                               ),
                             ),
-                            if ((_horizontalScrubSession != null ||
-                                    _timelineScrubbing) &&
+                            if (_horizontalScrubSession != null &&
                                 _trickplayPreviewEnabled)
                               Positioned(
                                 left: 0,
                                 right: 0,
-                                bottom: _timelineScrubbing ? 108 : 0,
+                                bottom: 0,
                                 child: _buildHorizontalSeekOverlay(),
                               ),
                             if (_verticalDragValue != null)
@@ -4030,7 +4026,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ),
               ),
             ),
-          if (_controlsVisible) _buildBottomControls(),
+          if (_controlsVisible && _horizontalScrubSession == null)
+            _buildBottomControls(),
         ],
       ),
     );
@@ -4214,20 +4211,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       );
     }
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.black87,
-            Colors.transparent,
-            Colors.transparent,
-            Colors.black87,
-          ],
-          stops: [0, .23, .68, 1],
-        ),
-      ),
+    return ColoredBox(
+      color: const Color(0x55000000),
       child: SafeArea(
         child: Stack(
           children: [
@@ -4283,11 +4268,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                       onPressed: _enterPictureInPicture,
                       icon: const Icon(Icons.picture_in_picture_alt),
                     ),
-                  IconButton(
-                    key: const ValueKey('player-options'),
-                    tooltip: '播放设置',
-                    onPressed: _showPlaybackOptions,
-                    icon: const Icon(Icons.tune),
+                  Tooltip(
+                    message: '播放设置（长按快捷设置）',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: GestureDetector(
+                      onLongPress: _showHudMenu,
+                      child: IconButton(
+                        key: const ValueKey('player-options'),
+                        onPressed: _showPlaybackOptions,
+                        icon: const Icon(Icons.tune),
+                      ),
+                    ),
                   ),
                   IconButton(
                     tooltip: '锁定控制',
@@ -4380,7 +4371,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _buildHudActions(),
         PlaybackTimeline(
           key: const ValueKey('player-timeline'),
           duration: _duration,
@@ -4389,15 +4379,12 @@ class _PlayerScreenState extends State<PlayerScreen>
           secondaryTrackValue: bufferMs,
           cacheRuntimeMode: playback?.cacheRuntimeMode,
           cacheSnapshot: playback?.cacheSnapshot,
-          chapters: _partChapters,
           onChangeStart: _duration <= Duration.zero
               ? null
               : (_) {
+                  _controlsTimer?.cancel();
                   _invalidateUiSeek();
-                  setState(() {
-                    _seeking = true;
-                    _timelineScrubbing = true;
-                  });
+                  setState(() => _seeking = true);
                 },
           onChanged: _duration <= Duration.zero
               ? null
@@ -4411,10 +4398,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               : (value) async {
                   final target = Duration(milliseconds: value.round());
                   if (mounted) {
-                    setState(() {
-                      _seeking = false;
-                      _timelineScrubbing = false;
-                    });
+                    setState(() => _seeking = false);
                   }
                   await _seekAbsolute(target, source: SeekSource.progressBar);
                 },
@@ -4423,37 +4407,12 @@ class _PlayerScreenState extends State<PlayerScreen>
           padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Row(
             children: [
-              Flexible(
-                child: Text(
-                  _formatDuration(_position),
-                  style: _timelineTimeStyle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (_videoViewport.width >= 580)
-                Expanded(flex: 3, child: _buildPlaybackClock())
-              else
-                const Spacer(),
-              Flexible(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: GestureDetector(
-                    onTap: () => setState(
-                      () => _showRemainingTime = !_showRemainingTime,
-                    ),
-                    child: Text(
-                      _duration <= Duration.zero
-                          ? '时长未知'
-                          : _showRemainingTime
-                          ? '-${_formatDuration(_duration - _position)}'
-                          : _formatDuration(_duration),
-                      style: _timelineTimeStyle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
+              Text(_formatDuration(_position)),
+              const Spacer(),
+              Text(
+                _duration <= Duration.zero
+                    ? '时长未知'
+                    : _formatDuration(_duration),
               ),
             ],
           ),
@@ -4462,89 +4421,55 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  Widget _buildPlaybackClock() {
-    final now = DateTime.now();
-    final timeLeft = _duration - _position;
-    final endsAt = now.add(
-      Duration(
-        milliseconds: (timeLeft.inMilliseconds / _sessionPlaybackRate).round(),
-      ),
-    );
-    return Text(
-      timeLeft > Duration.zero
-          ? '${_clock(now)} · ${_clock(endsAt)} 结束'
-          : _clock(now),
-      style: _timelineTimeStyle,
-      textAlign: TextAlign.center,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
-  }
-
-  static const _timelineTimeStyle = TextStyle(
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
-
-  Widget _buildHudActions() {
-    Widget chip(
-      IconData icon,
+  // Keep the former shortcuts available on demand, not on the video surface.
+  Future<void> _showHudMenu() async {
+    if (_playerPanelOpen || _controlsLocked || _error != null) return;
+    _controlsTimer?.cancel();
+    final session = _itemSession.id;
+    PopupMenuItem<VoidCallback> entry(
       String label,
-      VoidCallback onPressed, {
+      VoidCallback action, {
       Key? key,
-    }) => ActionChip(
+    }) => PopupMenuItem<VoidCallback>(
       key: key,
-      avatar: Icon(icon, size: 16),
-      label: Text(label),
-      onPressed: onPressed,
+      value: action,
+      child: Text(label),
     );
-    return SingleChildScrollView(
-      key: const PageStorageKey('player-hud-actions'),
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        spacing: 6,
-        children: [
-          if (_multipart != null)
-            chip(Icons.segment, '分段', _showMultipartOptions),
-          if (_queue.items.length > 1 || _queue.hasDeferredItems)
-            chip(Icons.playlist_play, '选集', _showOuterQueue),
-          chip(
-            Icons.speed,
-            _playerRateLabel(_sessionPlaybackRate),
-            () => _showQuickSetting(_QuickPlayerSetting.rate),
-            key: const ValueKey('player-quick-rate'),
-          ),
-          chip(
-            Icons.subtitles_outlined,
-            '字幕',
-            () => _showPlaybackOptions(initialTab: 2),
-          ),
-          chip(
-            Icons.audiotrack_outlined,
-            '音轨',
-            () => _showPlaybackOptions(initialTab: 1),
-          ),
-          chip(
-            Icons.aspect_ratio,
-            '比例',
-            () => _showQuickSetting(_QuickPlayerSetting.fit),
-            key: const ValueKey('player-quick-fit'),
-          ),
-          if (_supportsOrientation)
-            chip(
-              Icons.screen_rotation_outlined,
-              '方向',
-              () => _showQuickSetting(_QuickPlayerSetting.orientation),
-            ),
-          if (_viewport.isZoomed)
-            chip(Icons.zoom_out, '还原 1.0×', () => setState(_viewport.reset)),
-          chip(
-            Icons.more_horiz,
-            '更多',
-            () => _showPlaybackOptions(initialTab: 4),
-          ),
-        ],
+    final action = await showMenu<VoidCallback>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        MediaQuery.sizeOf(context).width - 48,
+        48,
+        12,
+        0,
       ),
+      items: [
+        if (_queue.items.length > 1 || _queue.hasDeferredItems)
+          entry('选集', _showOuterQueue),
+        entry(
+          '播放速度 ${_playerRateLabel(_sessionPlaybackRate)}',
+          () => _showQuickSetting(_QuickPlayerSetting.rate),
+          key: const ValueKey('player-quick-rate'),
+        ),
+        entry(
+          '画面比例',
+          () => _showQuickSetting(_QuickPlayerSetting.fit),
+          key: const ValueKey('player-quick-fit'),
+        ),
+        if (_supportsOrientation)
+          entry(
+            '屏幕方向',
+            () => _showQuickSetting(_QuickPlayerSetting.orientation),
+          ),
+        if (_viewport.isZoomed)
+          entry('还原 1.0×', () => setState(_viewport.reset)),
+      ],
     );
+    if (!mounted || _itemSession.id != session || _playbackResourcesReleased) {
+      return;
+    }
+    if (_error == null && !_switchingItem) action?.call();
+    _restartControlsTimer();
   }
 
   void _showRouteDetails() {

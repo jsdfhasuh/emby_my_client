@@ -32,11 +32,15 @@ void main() {
       );
       expect(find.text('前进 30 秒'), findsOneWidget);
       expect(find.text('02:30 / 10:00'), findsOneWidget);
-      expect(find.text('暂无可用画面'), findsOneWidget);
+      expect(find.text('暂无可用画面'), findsNothing);
       expect(
         find.byKey(const ValueKey('horizontal-seek-preview-unavailable')),
-        findsOneWidget,
+        findsNothing,
       );
+      final card = tester.getRect(
+        find.byKey(const ValueKey('horizontal-seek-preview-overlay')),
+      );
+      expect(card.height, lessThan(124));
       expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
 
       final timeline = find.byKey(

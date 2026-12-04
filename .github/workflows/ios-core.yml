@@ -7,6 +7,7 @@ on:
       - main
       - agent/ios-core-adaptation
       - agent/ios-core-real-device-remediation
+      - codex/player-browse-v3-ipa
   pull_request:
     paths:
       - '.metadata'

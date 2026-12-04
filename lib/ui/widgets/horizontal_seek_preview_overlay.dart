@@ -408,14 +408,12 @@ class HorizontalSeekPreviewOverlay extends StatelessWidget {
     final previewWidth = math.min(220.0, math.max(0.0, cardWidth - 24));
     final previewHeight = previewWidth * 9 / 16;
     final showPreviewImage = !previewDisabled && preview != null;
-    final showUnavailablePlaceholder =
-        !previewDisabled && preview == null && previewUnavailable;
 
     return Container(
       key: const ValueKey('horizontal-seek-preview-overlay'),
-      constraints: previewDisabled
-          ? null
-          : const BoxConstraints(minHeight: 190),
+      constraints: showPreviewImage
+          ? const BoxConstraints(minHeight: 190)
+          : null,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
         color: const Color(0xF2171A1C),
@@ -438,18 +436,6 @@ class HorizontalSeekPreviewOverlay extends StatelessWidget {
               width: previewWidth,
               height: previewHeight,
               child: preview,
-            )
-          else if (showUnavailablePlaceholder)
-            SizedBox(
-              key: const ValueKey('horizontal-seek-preview-unavailable'),
-              height: 124,
-              child: Center(
-                child: Text(
-                  _previewFailureMessage(previewFailureReason),
-                  style: const TextStyle(color: Color(0xFFD0D5D6)),
-                  textAlign: TextAlign.center,
-                ),
-              ),
             ),
           if (!previewDisabled && isLoading)
             const Align(
@@ -490,19 +476,6 @@ class HorizontalSeekPreviewOverlay extends StatelessWidget {
     final seconds = value.inSeconds.remainder(60).toString().padLeft(2, '0');
     return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
   }
-
-  String _previewFailureMessage(TrickplayPreviewFailureReason? reason) =>
-      switch (reason) {
-        TrickplayPreviewFailureReason.metadataUnavailable =>
-          '服务器未生成 Trickplay，仅显示时间与进度',
-        TrickplayPreviewFailureReason.sourceMismatch =>
-          '当前媒体源没有 Trickplay，仅显示时间与进度',
-        TrickplayPreviewFailureReason.invalidMetadata => '服务器缩略图信息无效，仅显示时间与进度',
-        TrickplayPreviewFailureReason.requestTimeout => '服务器缩略图请求超时，仅显示时间与进度',
-        TrickplayPreviewFailureReason.networkFailure => '服务器缩略图网络加载失败，仅显示时间与进度',
-        TrickplayPreviewFailureReason.decodeFailure => '服务器缩略图解码失败，仅显示时间与进度',
-        null => '暂无可用画面',
-      };
 }
 
 class _TrickplayImageLoadCancelled implements Exception {

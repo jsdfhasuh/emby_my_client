@@ -224,7 +224,7 @@ void main() {
     final controller = _optionsController(tester);
     Navigator.of(tester.element(find.byType(BottomSheet))).pop();
     await _flush(tester);
-    await tester.tap(_quickRate);
+    await _openQuickRate(tester);
     await _flush(tester);
     expect(_quickSettings, findsOneWidget);
     fixture.origin.holdPlaybackInfo = true;
@@ -268,7 +268,7 @@ void main() {
         await _flush(tester);
         await tester.tap(find.byKey(const ValueKey('player-play-pause')));
         await _until(tester, () => !engine.isPlaying);
-        await tester.tap(_quickRate);
+        await _openQuickRate(tester);
         await _flush(tester);
         expect(_quickSettings, findsOneWidget);
         expect(find.byType(BottomSheet), wide ? findsNothing : findsOneWidget);
@@ -302,10 +302,8 @@ void main() {
     final engine = await fixture.open(tester);
     await _chooseQuarterRate(tester);
     expect(engine.rates.last, 1.25);
-    expect(
-      tester.widget<ActionChip>(_quickRate).label,
-      isA<Text>().having((text) => text.data, 'text', '1.25×'),
-    );
+    await _openQuickMenu(tester);
+    expect(find.text('播放速度 1.25×'), findsOneWidget);
     await tester.tap(_quickRate);
     await _flush(tester);
     final ratePick = find.descendant(
@@ -315,9 +313,7 @@ void main() {
     expect(tester.widget<ListTile>(ratePick).selected, isTrue);
     Navigator.of(tester.element(_quickSettings)).pop();
     await _flush(tester);
-    final more = find.widgetWithText(ActionChip, '更多');
-    await tester.ensureVisible(more);
-    await tester.tap(more);
+    await tester.tap(find.byKey(const ValueKey('player-options')));
     await _flush(tester);
     await tester.tap(
       find.descendant(of: find.byType(TabBar), matching: find.text('播放')),
@@ -364,7 +360,7 @@ void main() {
     );
     await fixture.open(tester);
     final fit = find.byKey(const ValueKey('player-quick-fit'));
-    await tester.ensureVisible(fit);
+    await _openQuickMenu(tester);
     await tester.tap(fit);
     await _flush(tester);
     await tester.tap(
@@ -376,6 +372,7 @@ void main() {
       'cover',
     );
 
+    await _openQuickMenu(tester);
     await tester.tap(fit);
     await _flush(tester);
     expect(_quickSettings, findsOneWidget);
@@ -451,7 +448,7 @@ void main() {
         tester.getRect(upcoming).bottom,
         lessThan(tester.getRect(find.byType(PlaybackTimeline)).top),
       );
-      await tester.tap(_quickRate);
+      await _openQuickRate(tester);
       await _flush(tester);
       expect(_quickSettings, findsOneWidget);
       expect(
@@ -476,7 +473,7 @@ void main() {
             const Offset(30, 140),
       );
       await _flush(tester);
-      await tester.tap(_quickRate);
+      await _openQuickRate(tester);
       await _flush(tester);
       final staleRate = tester
           .widget<ListTile>(
@@ -553,7 +550,19 @@ void main() {
         of: find.byType(PlaybackTimeline),
         matching: find.byType(Slider),
       );
-      await tester.drag(slider, const Offset(100, 0));
+      final gesture = await tester.startGesture(tester.getCenter(slider));
+      await gesture.moveBy(const Offset(100, 0));
+      await tester.pump();
+      expect(find.byType(PlaybackTimeline), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('horizontal-seek-preview-timeline')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const PageStorageKey('player-hud-actions')),
+        findsNothing,
+      );
+      await gesture.up();
       await _flush(tester);
       expect(engine.seeks, isNotEmpty);
       await _close(tester);
@@ -719,8 +728,18 @@ Future<void> _flush(WidgetTester tester) async {
 final _quickRate = find.byKey(const ValueKey('player-quick-rate'));
 final _quickSettings = find.byKey(const ValueKey('player-quick-panel'));
 
-Future<void> _chooseQuarterRate(WidgetTester tester) async {
+Future<void> _openQuickMenu(WidgetTester tester) async {
+  await tester.longPress(find.byKey(const ValueKey('player-options')));
+  await _flush(tester);
+}
+
+Future<void> _openQuickRate(WidgetTester tester) async {
+  await _openQuickMenu(tester);
   await tester.tap(_quickRate);
+}
+
+Future<void> _chooseQuarterRate(WidgetTester tester) async {
+  await _openQuickRate(tester);
   await _flush(tester);
   final option = find.descendant(
     of: _quickSettings,
