@@ -575,6 +575,8 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
   Widget _page(_SpotlightEntry entry, bool wide) {
     final item = entry.item;
     final playable = item.canPlay && item.isPlayable && !item.isSeries;
+    final detailLabel = item.isSeries ? '选集' : '详情';
+    final actionLabel = playable ? '播放' : detailLabel;
     final image =
         widget.api.imageRequest(item, type: 'Backdrop', maxWidth: 1000) ??
         widget.api.imageRequest(item, maxWidth: 1000);
@@ -614,7 +616,7 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
                     ? Icons.list
                     : Icons.info_outline,
               ),
-              label: Text(playable ? '播放' : item.isSeries ? '选集' : '详情'),
+              label: Text(actionLabel),
             ),
             if (playable)
               FilledButton.tonalIcon(
@@ -678,89 +680,91 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
       40.0,
     );
     return LayoutBuilder(
-      builder: (context, constraints) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: SizedBox(
-          height:
-              (wide
-                  ? ((constraints.maxWidth - 32) / 4.6).clamp(176.0, 240.0)
-                  : (constraints.maxWidth - 32) * 9 / 16 + 124) +
-              textGrowth * 3,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PageView.builder(
-                  controller: _pages,
-                  onPageChanged: _selectPage,
-                  itemCount: widget.entries.length,
-                  itemBuilder: (_, index) => _page(widget.entries[index], wide),
-                ),
-                if (canFlip && _index > 0)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: IconButton.filledTonal(
-                      tooltip: '上一项精选',
-                      onPressed: () => _move(-1),
-                      icon: const Icon(Icons.navigate_before),
-                    ),
+      builder: (context, constraints) {
+        final width = constraints.maxWidth - 32;
+        final baseHeight = wide
+            ? (width / 4.6).clamp(176.0, 240.0)
+            : width * 9 / 16 + 124;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: SizedBox(
+            height: baseHeight + textGrowth * 3,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  PageView.builder(
+                    controller: _pages,
+                    onPageChanged: _selectPage,
+                    itemCount: widget.entries.length,
+                    itemBuilder: (_, index) => _page(widget.entries[index], wide),
                   ),
-                if (canFlip && _index < widget.entries.length - 1)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: IconButton.filledTonal(
-                      tooltip: '下一项精选',
-                      onPressed: () => _move(1),
-                      icon: const Icon(Icons.navigate_next),
+                  if (canFlip && _index > 0)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: IconButton.filledTonal(
+                        tooltip: '上一项精选',
+                        onPressed: () => _move(-1),
+                        icon: const Icon(Icons.navigate_before),
+                      ),
                     ),
-                  ),
-                if (widget.onHide != null)
-                  Align(
-                    alignment: Alignment.topRight,
-                    child: PopupMenuButton<bool>(
-                      tooltip: '精选选项',
-                      icon: const Icon(Icons.more_vert, color: Colors.white),
-                      onSelected: (_) => widget.onHide!(),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: true, child: Text('隐藏精选')),
-                      ],
+                  if (canFlip && _index < widget.entries.length - 1)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: IconButton.filledTonal(
+                        tooltip: '下一项精选',
+                        onPressed: () => _move(1),
+                        icon: const Icon(Icons.navigate_next),
+                      ),
                     ),
-                  ),
-                if (widget.entries.length > 1)
-                  Positioned(
-                    right: 12,
-                    bottom: 10,
-                    child: Semantics(
-                      label: '精选第 ${_index + 1} 项，共 ${widget.entries.length} 项',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (
-                            var index = 0;
-                            index < widget.entries.length;
-                            index++
-                          )
-                            Container(
-                              width: 6,
-                              height: 6,
-                              margin: const EdgeInsets.only(left: 4),
-                              decoration: BoxDecoration(
-                                color: index == _index
-                                    ? Colors.white
-                                    : Colors.white54,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
+                  if (widget.onHide != null)
+                    Align(
+                      alignment: Alignment.topRight,
+                      child: PopupMenuButton<bool>(
+                        tooltip: '精选选项',
+                        icon: const Icon(Icons.more_vert, color: Colors.white),
+                        onSelected: (_) => widget.onHide!(),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: true, child: Text('隐藏精选')),
                         ],
                       ),
                     ),
-                  ),
-              ],
+                  if (widget.entries.length > 1)
+                    Positioned(
+                      right: 12,
+                      bottom: 10,
+                      child: Semantics(
+                        label: '精选第 ${_index + 1} 项，共 ${widget.entries.length} 项',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (
+                              var index = 0;
+                              index < widget.entries.length;
+                              index++
+                            )
+                              Container(
+                                width: 6,
+                                height: 6,
+                                margin: const EdgeInsets.only(left: 4),
+                                decoration: BoxDecoration(
+                                  color: index == _index
+                                      ? Colors.white
+                                      : Colors.white54,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
