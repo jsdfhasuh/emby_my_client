@@ -49,6 +49,7 @@ import 'widgets/library_photo_card.dart';
 import 'widgets/library_position_overlay.dart';
 import 'widgets/library_watch_status_badge.dart';
 import 'widgets/media_widgets.dart';
+import 'widgets/library_result_controls.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({
@@ -354,27 +355,6 @@ Future<EmbyItemPage> _loadDirectoryPage({
   state,
 );
 
-String _playedFilterLabel(
-  LibraryPlayedFilter filter, {
-  bool photoOnly = false,
-  bool directory = false,
-}) => switch (filter) {
-  LibraryPlayedFilter.all => '全部',
-  LibraryPlayedFilter.unplayed =>
-    photoOnly
-        ? '未查看'
-        : directory
-        ? '未看完'
-        : '未播放',
-  LibraryPlayedFilter.inProgress => '观看中',
-  LibraryPlayedFilter.played =>
-    photoOnly
-        ? '已查看'
-        : directory
-        ? '已观看'
-        : '已播放',
-};
-
 Future<LibraryBrowseState> restoreLibraryRootSortState({
   required EmbyApi api,
   required String libraryId,
@@ -539,23 +519,7 @@ extension on LibraryBrowseScope {
   };
 }
 
-extension on LibraryMediaType {
-  String get label => switch (this) {
-    LibraryMediaType.all => '全部',
-    LibraryMediaType.movie => '电影',
-    LibraryMediaType.series => '剧集',
-    LibraryMediaType.video => '视频',
-    LibraryMediaType.photo => '图片',
-  };
-}
-
 extension on LibraryLocalMediaFilter {
-  String get label => switch (this) {
-    LibraryLocalMediaFilter.all => '全部',
-    LibraryLocalMediaFilter.strm => 'STRM',
-    LibraryLocalMediaFilter.regular => '普通媒体',
-  };
-
   String get emptyTitle => switch (this) {
     LibraryLocalMediaFilter.all => '这个媒体库是空的',
     LibraryLocalMediaFilter.strm => '没有 STRM 媒体',
@@ -822,32 +786,14 @@ class _LibraryBrowseToolbar extends StatelessWidget {
             onPressed: onShuffle,
           ),
         ],
-        PopupMenuButton<LibrarySortBy>(
-          key: const ValueKey('library-sort-button'),
-          tooltip: '排序方式',
-          initialValue: sortBy,
+        LibraryResultSortMenu(
+          sortBy: sortBy,
+          largeLayout: largeLayout,
           onSelected: onSortSelected,
-          itemBuilder: (context) => [
-            for (final option in LibrarySortBy.values)
-              PopupMenuItem(
-                key: ValueKey('library-sort-${option.name}'),
-                value: option,
-                child: Text(_sortLabel(option)),
-              ),
-          ],
-          child: _toolbarChild(icon: Icons.sort, label: _sortLabel(sortBy)),
         ),
-        IconButton(
-          key: const ValueKey('library-sort-direction-button'),
-          tooltip: sortOrder == LibrarySortOrder.ascending
-              ? '当前升序，点击切换为降序'
-              : '当前降序，点击切换为升序',
+        LibraryResultSortDirection(
+          sortOrder: sortOrder,
           onPressed: onToggleSortOrder,
-          icon: Icon(
-            sortOrder == LibrarySortOrder.ascending
-                ? Icons.arrow_upward
-                : Icons.arrow_downward,
-          ),
         ),
         if (showFilter)
           _toolbarCommand(
@@ -925,194 +871,6 @@ class _LibraryBrowseToolbar extends StatelessWidget {
     );
   }
 
-  Widget _toolbarChild({required IconData icon, required String label}) {
-    if (!largeLayout) {
-      return const SizedBox.square(dimension: 40, child: Icon(Icons.sort));
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon),
-          const SizedBox(width: 6),
-          Text(label, maxLines: 1),
-          const Icon(Icons.arrow_drop_down),
-        ],
-      ),
-    );
-  }
-}
-
-class _LibraryFilterSheet extends StatefulWidget {
-  const _LibraryFilterSheet({
-    required this.initialDraft,
-    required this.mediaTypes,
-    required this.supportsLocalSource,
-    required this.supportsPlayed,
-    this.directory = false,
-    this.photoOnly = false,
-  });
-
-  final LibraryFilterDraft initialDraft;
-  final List<LibraryMediaType> mediaTypes;
-  final bool supportsLocalSource;
-  final bool supportsPlayed;
-  final bool directory;
-  final bool photoOnly;
-
-  @override
-  State<_LibraryFilterSheet> createState() => _LibraryFilterSheetState();
-}
-
-class _LibraryFilterSheetState extends State<_LibraryFilterSheet> {
-  late LibraryFilterDraft _draft = widget.initialDraft;
-
-  bool get _isPhoto =>
-      widget.photoOnly || _draft.mediaType == LibraryMediaType.photo;
-
-  bool get _supportsLocalSource =>
-      !widget.directory &&
-      widget.supportsLocalSource &&
-      _draft.mediaType.supportsLocalSourceFilter;
-
-  void _update(LibraryFilterDraft draft) => setState(() => _draft = draft);
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              '筛选',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            if (widget.mediaTypes.length > 1) ...[
-              const SizedBox(height: 20),
-              Text('媒体类型', style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 8),
-              _choiceRow<LibraryMediaType>(
-                values: widget.mediaTypes,
-                selected: _draft.mediaType,
-                keyFor: (value) => ValueKey('library-media-type-${value.name}'),
-                labelFor: (value) => value.label,
-                onSelected: (value) =>
-                    _update(_draft.copyWith(mediaType: value)),
-              ),
-            ],
-            if (_supportsLocalSource) ...[
-              const SizedBox(height: 20),
-              Text('来源', style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 8),
-              _choiceRow<LibraryLocalMediaFilter>(
-                values: LibraryLocalMediaFilter.values,
-                selected: _draft.localFilter,
-                keyFor: (value) => ValueKey('library-filter-${value.name}'),
-                labelFor: (value) => value.label,
-                onSelected: (value) =>
-                    _update(_draft.copyWith(localFilter: value)),
-              ),
-            ],
-            if (widget.supportsPlayed) ...[
-              const SizedBox(height: 20),
-              Text(
-                _isPhoto
-                    ? '查看状态'
-                    : widget.directory
-                    ? '观看状态'
-                    : '播放状态',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
-              _choiceRow<LibraryPlayedFilter>(
-                values: [
-                  LibraryPlayedFilter.all,
-                  LibraryPlayedFilter.unplayed,
-                  if (!_isPhoto) LibraryPlayedFilter.inProgress,
-                  LibraryPlayedFilter.played,
-                ],
-                selected: _draft.playedFilter,
-                keyFor: (value) => ValueKey('library-played-${value.name}'),
-                labelFor: (value) => _playedFilterLabel(
-                  value,
-                  photoOnly: _isPhoto,
-                  directory: widget.directory,
-                ),
-                onSelected: (value) =>
-                    _update(_draft.copyWith(playedFilter: value)),
-              ),
-              if (widget.directory) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _isPhoto
-                      ? '筛选当前目录的图片，子目录和相册入口始终保留。'
-                      : '筛选当前目录的媒体，子目录和相册入口始终保留。未看完包含观看中；图片按是否已查看筛选。',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ],
-            const SizedBox(height: 20),
-            OverflowBar(
-              spacing: 8,
-              overflowSpacing: 8,
-              alignment: MainAxisAlignment.end,
-              overflowAlignment: OverflowBarAlignment.end,
-              children: [
-                OutlinedButton.icon(
-                  key: const ValueKey('library-filter-reset'),
-                  onPressed: () => _update(_draft.reset()),
-                  icon: const Icon(Icons.restart_alt),
-                  label: const Text('重置'),
-                ),
-                TextButton(
-                  key: const ValueKey('library-filter-cancel'),
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('取消'),
-                ),
-                FilledButton.icon(
-                  key: const ValueKey('library-filter-apply'),
-                  onPressed: () => Navigator.of(context).pop(_draft),
-                  icon: const Icon(Icons.check),
-                  label: const Text('查看结果'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _choiceRow<T>({
-    required Iterable<T> values,
-    required T selected,
-    required Key Function(T value) keyFor,
-    required String Function(T value) labelFor,
-    required ValueChanged<T> onSelected,
-  }) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final value in values)
-          ChoiceChip(
-            key: keyFor(value),
-            label: Text(labelFor(value)),
-            selected: selected == value,
-            showCheckmark: false,
-            onSelected: (isSelected) {
-              if (isSelected) onSelected(value);
-            },
-          ),
-      ],
-    );
-  }
 }
 
 enum _LibraryPlaybackPreparationStatus { ready, cancelled, empty, failed }
@@ -1510,7 +1268,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       if (_state.localFilter != LibraryLocalMediaFilter.all)
         _state.localFilter.label,
       if (_state.playedFilter != LibraryPlayedFilter.all)
-        _playedFilterLabel(
+        libraryPlayedFilterLabel(
           _state.playedFilter,
           photoOnly:
               _state.mediaType == LibraryMediaType.photo ||
@@ -2843,7 +2601,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _LibraryFilterSheet(
+      builder: (_) => LibraryFilterSheet(
         initialDraft: LibraryFilterDraft.fromState(_state),
         mediaTypes: _filterMediaTypes,
         supportsLocalSource: _localSourceFilterAvailable,
@@ -3662,16 +3420,6 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     return _state.scope.emptyTitle;
   }
 }
-
-String _sortLabel(LibrarySortBy sortBy) => switch (sortBy) {
-  LibrarySortBy.name => '名称',
-  LibrarySortBy.dateAdded => '加入日期',
-  LibrarySortBy.premiereDate => '首映日期',
-  LibrarySortBy.productionYear => '年份',
-  LibrarySortBy.communityRating => '评分',
-  LibrarySortBy.runtime => '时长',
-  LibrarySortBy.playCount => '播放次数',
-};
 
 class _FixedLibraryErrorState extends StatelessWidget {
   const _FixedLibraryErrorState({required this.onRetry});

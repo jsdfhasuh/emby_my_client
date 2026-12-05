@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../library/library_browse_state.dart';
 import '../models/emby_models.dart';
 
 typedef PersonLoader = Future<EmbyItem> Function(String personId);
@@ -9,6 +10,9 @@ typedef PersonItemsLoader =
       int startIndex,
       int limit,
       PersonMediaFilter filter,
+      LibraryPlayedFilter playedFilter,
+      LibrarySortBy sortBy,
+      LibrarySortOrder sortOrder,
     });
 typedef PersonUserDataLoader =
     Future<Map<String, EmbyUserData>> Function(Iterable<String> itemIds);
@@ -18,6 +22,9 @@ class PersonDetailState {
     this.person,
     this.items = const [],
     this.filter = PersonMediaFilter.all,
+    this.playedFilter = LibraryPlayedFilter.all,
+    this.sortBy = LibrarySortBy.premiereDate,
+    this.sortOrder = LibrarySortOrder.descending,
     this.totalRecordCount,
     this.loadingPerson = false,
     this.loadingFirstPage = false,
@@ -30,6 +37,9 @@ class PersonDetailState {
   final EmbyItem? person;
   final List<EmbyItem> items;
   final PersonMediaFilter filter;
+  final LibraryPlayedFilter playedFilter;
+  final LibrarySortBy sortBy;
+  final LibrarySortOrder sortOrder;
   final int? totalRecordCount;
   final bool loadingPerson;
   final bool loadingFirstPage;
@@ -74,6 +84,9 @@ class PersonDetailController extends ChangeNotifier {
     _setState(
       PersonDetailState(
         filter: _state.filter,
+        playedFilter: _state.playedFilter,
+        sortBy: _state.sortBy,
+        sortOrder: _state.sortOrder,
         loadingPerson: true,
         loadingFirstPage: true,
       ),
@@ -91,8 +104,36 @@ class PersonDetailController extends ChangeNotifier {
     await _requestPerson(generation);
   }
 
-  Future<void> selectFilter(PersonMediaFilter filter) async {
-    if (_disposed || filter == _state.filter) return;
+  Future<void> selectFilter(
+    PersonMediaFilter filter, {
+    LibraryPlayedFilter? playedFilter,
+    LibrarySortBy? sortBy,
+    LibrarySortOrder? sortOrder,
+  }) async {
+    if (_disposed) return;
+    final nextPlayed = playedFilter ?? _state.playedFilter;
+    final nextSort = sortBy ?? _state.sortBy;
+    final nextOrder = sortOrder ?? _state.sortOrder;
+    if (filter == _state.filter &&
+        nextPlayed == _state.playedFilter &&
+        nextSort == _state.sortBy &&
+        nextOrder == _state.sortOrder) {
+      return;
+    }
+    await _reloadItems(
+      filter: filter,
+      playedFilter: nextPlayed,
+      sortBy: nextSort,
+      sortOrder: nextOrder,
+    );
+  }
+
+  Future<void> _reloadItems({
+    required PersonMediaFilter filter,
+    required LibraryPlayedFilter playedFilter,
+    required LibrarySortBy sortBy,
+    required LibrarySortOrder sortOrder,
+  }) async {
     final generation = ++_itemsGeneration;
     _userDataGenerations.clear();
     _nextStartIndex = 0;
@@ -100,6 +141,9 @@ class PersonDetailController extends ChangeNotifier {
       _copyState(
         items: const [],
         filter: filter,
+        playedFilter: playedFilter,
+        sortBy: sortBy,
+        sortOrder: sortOrder,
         clearTotalRecordCount: true,
         loadingFirstPage: true,
         loadingMore: false,
@@ -139,6 +183,16 @@ class PersonDetailController extends ChangeNotifier {
 
   Future<void> refreshItemUserData(String itemId) async {
     if (_disposed || !_state.items.any((item) => item.id == itemId)) return;
+    if (_state.playedFilter != LibraryPlayedFilter.all ||
+        _state.sortBy == LibrarySortBy.playCount) {
+      await _reloadItems(
+        filter: _state.filter,
+        playedFilter: _state.playedFilter,
+        sortBy: _state.sortBy,
+        sortOrder: _state.sortOrder,
+      );
+      return;
+    }
     final itemsGeneration = _itemsGeneration;
     final userDataGeneration = (_userDataGenerations[itemId] ?? 0) + 1;
     _userDataGenerations[itemId] = userDataGeneration;
@@ -192,6 +246,9 @@ class PersonDetailController extends ChangeNotifier {
         startIndex: startIndex,
         limit: pageSize,
         filter: _state.filter,
+        playedFilter: _state.playedFilter,
+        sortBy: _state.sortBy,
+        sortOrder: _state.sortOrder,
       );
       if (!_acceptItems(generation)) return;
       final existing = firstPage ? <EmbyItem>[] : List.of(_state.items);
@@ -235,6 +292,9 @@ class PersonDetailController extends ChangeNotifier {
     EmbyItem? person,
     List<EmbyItem>? items,
     PersonMediaFilter? filter,
+    LibraryPlayedFilter? playedFilter,
+    LibrarySortBy? sortBy,
+    LibrarySortOrder? sortOrder,
     int? totalRecordCount,
     bool clearTotalRecordCount = false,
     bool? loadingPerson,
@@ -249,6 +309,9 @@ class PersonDetailController extends ChangeNotifier {
     person: person ?? _state.person,
     items: items ?? _state.items,
     filter: filter ?? _state.filter,
+    playedFilter: playedFilter ?? _state.playedFilter,
+    sortBy: sortBy ?? _state.sortBy,
+    sortOrder: sortOrder ?? _state.sortOrder,
     totalRecordCount: clearTotalRecordCount
         ? null
         : totalRecordCount ?? _state.totalRecordCount,

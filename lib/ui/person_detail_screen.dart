@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 
 import '../data/emby_api.dart';
 import '../downloads/download_service.dart';
+import '../library/library_browse_state.dart';
 import '../models/emby_models.dart';
 import '../people/person_detail_controller.dart';
 import '../platform/platform_capabilities.dart';
 import 'home_shell_navigation.dart';
 import 'item_detail_screen.dart';
+import 'widgets/library_result_controls.dart';
 import 'widgets/media_widgets.dart';
 import 'widgets/person_widgets.dart';
 
@@ -69,6 +71,10 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
 
   void _selectFilter(PersonMediaFilter filter) {
     unawaited(_controller.selectFilter(filter));
+    _scrollToWorks();
+  }
+
+  void _scrollToWorks() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final worksContext = _worksKey.currentContext;
       if (!mounted || worksContext == null) return;
@@ -274,6 +280,43 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
                   _selectFilter(selection.single),
             ),
           ),
+          MediaResultControls(
+            sortBy: state.sortBy,
+            sortOrder: state.sortOrder,
+            playedFilter: state.playedFilter,
+            onSortSelected: (sortBy) {
+              unawaited(
+                _controller.selectFilter(
+                  state.filter,
+                  sortBy: sortBy,
+                  sortOrder: sortBy == LibrarySortBy.name
+                      ? LibrarySortOrder.ascending
+                      : LibrarySortOrder.descending,
+                ),
+              );
+              _scrollToWorks();
+            },
+            onToggleSortOrder: () {
+              unawaited(
+                _controller.selectFilter(
+                  state.filter,
+                  sortOrder: state.sortOrder == LibrarySortOrder.ascending
+                      ? LibrarySortOrder.descending
+                      : LibrarySortOrder.ascending,
+                ),
+              );
+              _scrollToWorks();
+            },
+            onPlayedFilterChanged: (playedFilter) {
+              unawaited(
+                _controller.selectFilter(
+                  state.filter,
+                  playedFilter: playedFilter,
+                ),
+              );
+              _scrollToWorks();
+            },
+          ),
         ],
       ),
     );
@@ -300,12 +343,14 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
       ];
     }
     if (state.items.isEmpty) {
-      return const [
+      return [
         SliverFillRemaining(
           hasScrollBody: false,
           child: EmptyState(
             icon: Icons.movie_filter_outlined,
-            title: '当前服务器没有收录此人物的电影或电视剧',
+            title: state.playedFilter == LibraryPlayedFilter.all
+                ? '当前服务器没有收录此人物的电影或电视剧'
+                : '没有符合筛选条件的作品',
           ),
         ),
       ];

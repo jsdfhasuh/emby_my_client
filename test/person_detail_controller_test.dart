@@ -1,10 +1,63 @@
 import 'dart:async';
 
+import 'package:emby_my_client/library/library_browse_state.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/people/person_detail_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('work query changes reset paging and keep the person', () async {
+    final starts = <int>[];
+    final sorts = <LibrarySortBy>[];
+    final filters = <LibraryPlayedFilter>[];
+    final controller = PersonDetailController(
+      personId: 'person-1',
+      pageSize: 1,
+      loadPerson: (_) async => _person,
+      loadUserData: _emptyUserData,
+      loadItems:
+          ({
+            required personId,
+            startIndex = 0,
+            limit = 60,
+            filter = PersonMediaFilter.all,
+            playedFilter = LibraryPlayedFilter.all,
+            sortBy = LibrarySortBy.premiereDate,
+            sortOrder = LibrarySortOrder.descending,
+          }) async {
+            expect(personId, 'person-1');
+            starts.add(startIndex);
+            sorts.add(sortBy);
+            filters.add(playedFilter);
+            return EmbyItemPage(
+              items: [_item('item-$startIndex')],
+              totalRecordCount: 2,
+            );
+          },
+    );
+    addTearDown(controller.dispose);
+    await controller.load();
+    await controller.loadMore();
+    await controller.selectFilter(
+      PersonMediaFilter.movie,
+      playedFilter: LibraryPlayedFilter.unplayed,
+      sortBy: LibrarySortBy.playCount,
+    );
+    await controller.loadMore();
+
+    expect(starts, [0, 1, 0, 1]);
+    expect(sorts, [
+      LibrarySortBy.premiereDate,
+      LibrarySortBy.premiereDate,
+      LibrarySortBy.playCount,
+      LibrarySortBy.playCount,
+    ]);
+    expect(filters.last, LibraryPlayedFilter.unplayed);
+    expect(controller.state.person, _person);
+    expect(controller.state.filter, PersonMediaFilter.movie);
+    expect(controller.state.items, hasLength(2));
+  });
+
   test('loads person details and first works page in parallel', () async {
     final personResult = Completer<EmbyItem>();
     final itemsResult = Completer<EmbyItemPage>();
@@ -23,6 +76,9 @@ void main() {
             startIndex = 0,
             limit = 60,
             filter = PersonMediaFilter.all,
+            playedFilter = LibraryPlayedFilter.all,
+            sortBy = LibrarySortBy.premiereDate,
+            sortOrder = LibrarySortOrder.descending,
           }) {
             itemCalls++;
             return itemsResult.future;
@@ -62,6 +118,9 @@ void main() {
             startIndex = 0,
             limit = 60,
             filter = PersonMediaFilter.all,
+            playedFilter = LibraryPlayedFilter.all,
+            sortBy = LibrarySortBy.premiereDate,
+            sortOrder = LibrarySortOrder.descending,
           }) async {
             starts.add(startIndex);
             if (startIndex == 0) {
@@ -104,6 +163,9 @@ void main() {
               startIndex = 0,
               limit = 60,
               filter = PersonMediaFilter.all,
+              playedFilter = LibraryPlayedFilter.all,
+              sortBy = LibrarySortBy.premiereDate,
+              sortOrder = LibrarySortOrder.descending,
             }) {
               return switch (filter) {
                 PersonMediaFilter.all => Future.value(
@@ -154,6 +216,9 @@ void main() {
               startIndex = 0,
               limit = 60,
               filter = PersonMediaFilter.all,
+              playedFilter = LibraryPlayedFilter.all,
+              sortBy = LibrarySortBy.premiereDate,
+              sortOrder = LibrarySortOrder.descending,
             }) async {
               starts.add(startIndex);
               if (startIndex == 0) {
@@ -203,6 +268,9 @@ void main() {
             startIndex = 0,
             limit = 60,
             filter = PersonMediaFilter.all,
+            playedFilter = LibraryPlayedFilter.all,
+            sortBy = LibrarySortBy.premiereDate,
+            sortOrder = LibrarySortOrder.descending,
           }) async {
             itemAttempts++;
             if (itemAttempts == 1) throw StateError('first page failed');
@@ -237,6 +305,9 @@ void main() {
               startIndex = 0,
               limit = 60,
               filter = PersonMediaFilter.all,
+              playedFilter = LibraryPlayedFilter.all,
+              sortBy = LibrarySortBy.premiereDate,
+              sortOrder = LibrarySortOrder.descending,
             }) async {
               starts.add(startIndex);
               return EmbyItemPage(
@@ -293,6 +364,9 @@ void main() {
             startIndex = 0,
             limit = 60,
             filter = PersonMediaFilter.all,
+            playedFilter = LibraryPlayedFilter.all,
+            sortBy = LibrarySortBy.premiereDate,
+            sortOrder = LibrarySortOrder.descending,
           }) async => EmbyItemPage(
             items: [
               _item(
@@ -334,6 +408,9 @@ void main() {
               startIndex = 0,
               limit = 60,
               filter = PersonMediaFilter.all,
+              playedFilter = LibraryPlayedFilter.all,
+              sortBy = LibrarySortBy.premiereDate,
+              sortOrder = LibrarySortOrder.descending,
             }) async => EmbyItemPage(
               items: [_item('movie-1'), _item('movie-2')],
               totalRecordCount: 2,
@@ -374,6 +451,9 @@ void main() {
             startIndex = 0,
             limit = 60,
             filter = PersonMediaFilter.all,
+            playedFilter = LibraryPlayedFilter.all,
+            sortBy = LibrarySortBy.premiereDate,
+            sortOrder = LibrarySortOrder.descending,
           }) => itemsResult.future,
     );
     var notifications = 0;

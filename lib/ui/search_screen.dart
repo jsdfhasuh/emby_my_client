@@ -28,6 +28,7 @@ import 'photos/photo_viewer_screen.dart';
 import 'widgets/library_directory_entry_card.dart';
 import 'widgets/library_mixed_entry_card.dart';
 import 'widgets/library_photo_card.dart';
+import 'widgets/library_result_controls.dart';
 import 'widgets/media_widgets.dart';
 import 'widgets/person_widgets.dart';
 
@@ -69,6 +70,9 @@ class _SearchScreenState extends State<SearchScreen> {
   Object? _peopleError;
   List<String> _recentSearches = const [];
   SearchItemType _itemType = SearchItemType.all;
+  LibraryPlayedFilter _playedFilter = LibraryPlayedFilter.all;
+  LibrarySortBy? _sortBy;
+  LibrarySortOrder _sortOrder = LibrarySortOrder.ascending;
   bool _waitingForDebounce = false;
   bool _loading = false;
   bool _hasSearched = false;
@@ -252,6 +256,9 @@ class _SearchScreenState extends State<SearchScreen> {
         startIndex: startIndex,
         limit: _pageSize,
         itemType: _itemType,
+        playedFilter: _playedFilter,
+        sortBy: _sortBy,
+        sortOrder: _sortOrder,
         cachedOnly: probe ? false : null,
       );
       if (!mounted || generation != _generation) return;
@@ -413,10 +420,52 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _selectItemType(SearchItemType itemType) {
     if (_itemType == itemType) return;
-    setState(() => _itemType = itemType);
-    if (_controller.text.trim().isNotEmpty) {
-      unawaited(_startSearch(_controller.text));
-    }
+    setState(() {
+      _itemType = itemType;
+      if (itemType == SearchItemType.folder ||
+          (itemType == SearchItemType.photo &&
+              _playedFilter == LibraryPlayedFilter.inProgress)) {
+        _playedFilter = LibraryPlayedFilter.all;
+      }
+      if (itemType == SearchItemType.folder &&
+          _sortBy != LibrarySortBy.name &&
+          _sortBy != LibrarySortBy.dateAdded) {
+        _sortBy = null;
+      }
+    });
+    _reloadControls();
+  }
+
+  void _reloadControls() {
+    if (_controller.text.trim().isEmpty) return;
+    unawaited(_startSearch(_controller.text));
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+  }
+
+  void _selectSort(LibrarySortBy? sortBy) {
+    if (sortBy == _sortBy) return;
+    setState(() {
+      _sortBy = sortBy;
+      _sortOrder = sortBy == null || sortBy == LibrarySortBy.name
+          ? LibrarySortOrder.ascending
+          : LibrarySortOrder.descending;
+    });
+    _reloadControls();
+  }
+
+  void _toggleSortOrder() {
+    setState(() {
+      _sortOrder = _sortOrder == LibrarySortOrder.ascending
+          ? LibrarySortOrder.descending
+          : LibrarySortOrder.ascending;
+    });
+    _reloadControls();
+  }
+
+  void _selectPlayedFilter(LibraryPlayedFilter filter) {
+    if (_playedFilter == filter) return;
+    setState(() => _playedFilter = filter);
+    _reloadControls();
   }
 
   Future<void> _open(EmbyItem item) async {
@@ -464,14 +513,23 @@ class _SearchScreenState extends State<SearchScreen> {
       case LibraryEntryAction.openPhoto:
         final query = _activeQuery;
         final itemType = _itemType;
+        final playedFilter = _playedFilter;
+        final sortBy = _sortBy;
+        final sortOrder = _sortOrder;
+        final fingerprint = Object.hash(
+          query,
+          itemType,
+          playedFilter,
+          sortBy,
+          sortOrder,
+        ).toUnsigned(32);
         await Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => PhotoViewerScreen(
               api: widget.api,
               downloads: widget.downloads,
               source: FilteredLibraryPhotoSource(
-                queryFingerprint:
-                    'search:${Object.hash(query, itemType).toUnsigned(32)}',
+                queryFingerprint: 'search:$fingerprint',
                 initialItems: _results,
                 initialItemId: item.id,
                 initialRawCursor: _nextStartIndex,
@@ -483,6 +541,9 @@ class _SearchScreenState extends State<SearchScreen> {
                       startIndex: startIndex,
                       limit: limit,
                       itemType: itemType,
+                      playedFilter: playedFilter,
+                      sortBy: sortBy,
+                      sortOrder: sortOrder,
                     ),
               ),
             ),
@@ -512,10 +573,16 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _refreshItemUserData(String itemId) async {
     if (!mounted || itemId.isEmpty) return;
+    if (_playedFilter != LibraryPlayedFilter.all ||
+        _sortBy == LibrarySortBy.playCount) {
+      await _refresh();
+      return;
+    }
+    final generation = _generation;
     try {
       final values = await widget.api.getUserDataForItems([itemId]);
       final userData = values[itemId];
-      if (!mounted || userData == null) return;
+      if (!mounted || generation != _generation || userData == null) return;
       setState(() {
         final index = _results.indexWhere((item) => item.id == itemId);
         if (index >= 0) {
@@ -573,6 +640,25 @@ class _SearchScreenState extends State<SearchScreen> {
               : const SizedBox.shrink(),
         ),
         _buildTypeFilters(),
+        if (_hasSearched && _itemType != SearchItemType.person)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: MediaResultControls(
+              sortBy: _sortBy,
+              sortOrder: _sortOrder,
+              playedFilter: _playedFilter,
+              allowDefault: true,
+              photoOnly: _itemType == SearchItemType.photo,
+              sortOptions: _itemType == SearchItemType.folder
+                  ? const [LibrarySortBy.name, LibrarySortBy.dateAdded]
+                  : LibrarySortBy.values,
+              onSortSelected: _selectSort,
+              onToggleSortOrder: _toggleSortOrder,
+              onPlayedFilterChanged: _itemType == SearchItemType.folder
+                  ? null
+                  : _selectPlayedFilter,
+            ),
+          ),
         Expanded(child: _buildResult()),
       ],
     );
@@ -617,7 +703,9 @@ class _SearchScreenState extends State<SearchScreen> {
       return EmptyState(
         icon: Icons.search_off,
         title: '没有找到匹配的${_itemType.label}',
-        message: '可以换一个关键词或媒体类型',
+        message: _playedFilter == LibraryPlayedFilter.all
+            ? '可以换一个关键词或媒体类型'
+            : '可以调整筛选条件',
       );
     }
     return RefreshIndicator(
@@ -636,6 +724,13 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             ),
           if (_results.isNotEmpty) _resultGrid(_results, _itemType),
+          if (_results.isEmpty &&
+              !_loading &&
+              _error == null &&
+              _playedFilter != LibraryPlayedFilter.all)
+            const SliverToBoxAdapter(
+              child: ListTile(title: Text('没有符合筛选条件的媒体')),
+            ),
           SliverToBoxAdapter(child: _buildResultFooter()),
           if (_people.isNotEmpty) ...[
             const SliverToBoxAdapter(child: ListTile(title: Text('人物'))),

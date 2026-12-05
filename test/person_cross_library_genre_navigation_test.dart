@@ -147,6 +147,9 @@ class _CrossLibraryApi extends EmbyApi {
     int startIndex = 0,
     int limit = 60,
     PersonMediaFilter filter = PersonMediaFilter.all,
+    LibraryPlayedFilter playedFilter = LibraryPlayedFilter.all,
+    LibrarySortBy sortBy = LibrarySortBy.premiereDate,
+    LibrarySortOrder sortOrder = LibrarySortOrder.descending,
   }) async =>
       const EmbyItemPage(items: [_movieWork, _seriesWork], totalRecordCount: 2);
 

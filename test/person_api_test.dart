@@ -1,9 +1,39 @@
 import 'package:dio/dio.dart';
 import 'package:emby_my_client/data/emby_api.dart';
+import 'package:emby_my_client/library/library_browse_state.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('person query combines actor, type, played filter, and sort', () async {
+    RequestOptions? captured;
+    final api = _api((options, handler) {
+      captured = options;
+      handler.resolve(
+        Response<dynamic>(
+          requestOptions: options,
+          statusCode: 200,
+          data: const {'Items': <dynamic>[]},
+        ),
+      );
+    });
+    await api.getPersonItems(
+      personId: 'person-1',
+      startIndex: 60,
+      filter: PersonMediaFilter.movie,
+      playedFilter: LibraryPlayedFilter.unplayed,
+      sortBy: LibrarySortBy.playCount,
+      sortOrder: LibrarySortOrder.ascending,
+    );
+
+    expect(captured?.queryParameters['PersonIds'], 'person-1');
+    expect(captured?.queryParameters['IncludeItemTypes'], 'Movie');
+    expect(captured?.queryParameters['StartIndex'], 60);
+    expect(captured?.queryParameters['Filters'], 'IsUnplayed');
+    expect(captured?.queryParameters['SortBy'], 'PlayCount');
+    expect(captured?.queryParameters['SortOrder'], 'Ascending');
+  });
+
   test(
     'person works query uses server paging, sorting, and movie/series only',
     () async {

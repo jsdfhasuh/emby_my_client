@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:emby_my_client/core/server_scope.dart';
 import 'package:emby_my_client/data/emby_api.dart';
+import 'package:emby_my_client/library/library_browse_state.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/search/search_history_store.dart';
 import 'package:emby_my_client/ui/library_screen.dart';
@@ -15,6 +16,71 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('search combines keyword, server sort and played filter', () async {
+    final requests = <RequestOptions>[];
+    final api = _api((options, handler) {
+      requests.add(options);
+      handler.resolve(_searchResponse(options));
+    });
+    await api.search(
+      '示例',
+      startIndex: 60,
+      itemType: SearchItemType.movie,
+      playedFilter: LibraryPlayedFilter.unplayed,
+      sortBy: LibrarySortBy.playCount,
+      sortOrder: LibrarySortOrder.descending,
+    );
+    await api.search(
+      '示例',
+      itemType: SearchItemType.person,
+      playedFilter: LibraryPlayedFilter.unplayed,
+      sortBy: LibrarySortBy.playCount,
+    );
+
+    final media = requests.first.queryParameters;
+    expect(media['SearchTerm'], '示例');
+    expect(media['StartIndex'], 60);
+    expect(media['IncludeItemTypes'], 'Movie');
+    expect(media['Filters'], 'IsUnplayed');
+    expect(media['SortBy'], 'PlayCount');
+    expect(media['SortOrder'], 'Descending');
+    expect(requests.last.path, '/Persons');
+    expect(requests.last.queryParameters, isNot(contains('Filters')));
+    expect(requests.last.queryParameters, isNot(contains('SortBy')));
+  });
+
+  testWidgets('search toolbar reloads the same keyword with filters', (
+    tester,
+  ) async {
+    final requests = <RequestOptions>[];
+    final api = _api((options, handler) {
+      if (options.path == '/Persons') {
+        handler.resolve(_noPeople(options));
+        return;
+      }
+      requests.add(options);
+      handler.resolve(
+        _page(options, [_namedResult('movie-1', '示例电影', 'Movie')]),
+      );
+    });
+    await _openSearch(tester, api);
+    await tester.tap(find.byKey(const ValueKey('library-sort-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-sort-playCount')));
+    await tester.pumpAndSettle();
+    expect(requests.last.queryParameters['SortBy'], 'PlayCount');
+
+    await tester.tap(find.byKey(const ValueKey('library-filter-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-played-unplayed')));
+    await tester.tap(find.byKey(const ValueKey('library-filter-apply')));
+    await tester.pumpAndSettle();
+    expect(requests.last.queryParameters['SearchTerm'], '相关性');
+    expect(requests.last.queryParameters['StartIndex'], 0);
+    expect(requests.last.queryParameters['SortBy'], 'PlayCount');
+    expect(requests.last.queryParameters['Filters'], 'IsUnplayed');
+  });
+
   test(
     'search sends paging and type parameters without overriding relevance',
     () async {

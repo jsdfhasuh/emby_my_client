@@ -872,6 +872,9 @@ class EmbyApi {
     int startIndex = 0,
     int limit = 60,
     SearchItemType itemType = SearchItemType.all,
+    browse.LibraryPlayedFilter playedFilter = browse.LibraryPlayedFilter.all,
+    browse.LibrarySortBy? sortBy,
+    browse.LibrarySortOrder sortOrder = browse.LibrarySortOrder.ascending,
     bool? cachedOnly,
   }) async {
     final query = term.trim();
@@ -879,6 +882,20 @@ class EmbyApi {
       return const EmbyItemPage(items: [], totalRecordCount: 0);
     }
     final people = itemType == SearchItemType.person;
+    final effectiveFilter =
+        people ||
+            itemType == SearchItemType.folder ||
+            (itemType == SearchItemType.photo &&
+                playedFilter == browse.LibraryPlayedFilter.inProgress)
+        ? browse.LibraryPlayedFilter.all
+        : playedFilter;
+    final includeItemTypes =
+        itemType == SearchItemType.all &&
+            effectiveFilter != browse.LibraryPlayedFilter.all
+        ? effectiveFilter == browse.LibraryPlayedFilter.inProgress
+              ? 'Movie,Series,Episode,Video'
+              : 'Movie,Series,Episode,Video,Photo'
+        : itemType.apiValue;
     final response = await _request(
       () => _browseGet(
         people ? '/Persons' : '/Users/${session.userId}/Items',
@@ -888,7 +905,11 @@ class EmbyApi {
           'StartIndex': startIndex,
           'Limit': limit,
           if (!people) 'Recursive': true,
-          if (!people) 'IncludeItemTypes': itemType.apiValue,
+          if (!people) 'IncludeItemTypes': includeItemTypes,
+          if (!people && effectiveFilter.apiValue != null)
+            'Filters': effectiveFilter.apiValue,
+          if (!people && sortBy != null) 'SortBy': sortBy.apiValue,
+          if (!people && sortBy != null) 'SortOrder': sortOrder.apiValue,
           'Fields': _listItemFields,
           'EnableUserData': true,
           'EnableImages': true,
@@ -1110,6 +1131,9 @@ class EmbyApi {
     int startIndex = 0,
     int limit = 60,
     PersonMediaFilter filter = PersonMediaFilter.all,
+    browse.LibraryPlayedFilter playedFilter = browse.LibraryPlayedFilter.all,
+    browse.LibrarySortBy sortBy = browse.LibrarySortBy.premiereDate,
+    browse.LibrarySortOrder sortOrder = browse.LibrarySortOrder.descending,
   }) async {
     final normalizedPersonId = personId.trim();
     if (normalizedPersonId.isEmpty) {
@@ -1122,8 +1146,9 @@ class EmbyApi {
           'PersonIds': normalizedPersonId,
           'IncludeItemTypes': filter.apiValue,
           'Recursive': true,
-          'SortBy': 'PremiereDate',
-          'SortOrder': 'Descending',
+          'SortBy': sortBy.apiValue,
+          'SortOrder': sortOrder.apiValue,
+          if (playedFilter.apiValue != null) 'Filters': playedFilter.apiValue,
           'StartIndex': startIndex,
           'Limit': limit,
           'Fields': _listItemFields,
