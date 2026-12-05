@@ -870,7 +870,6 @@ class _LibraryBrowseToolbar extends StatelessWidget {
       icon: Icon(icon),
     );
   }
-
 }
 
 enum _LibraryPlaybackPreparationStatus { ready, cancelled, empty, failed }
