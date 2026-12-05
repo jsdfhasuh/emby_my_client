@@ -674,7 +674,7 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
   double _spotlightHeight(double availableWidth, bool wide, double growth) {
     final width = availableWidth - 32;
     final height = wide
-        ? (width / 4.6).clamp(176.0, 240.0)
+        ? (width / 5.6).clamp(160.0, 168.0)
         : width * 9 / 16 + 124;
     return height + growth * 3;
   }

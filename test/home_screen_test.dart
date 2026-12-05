@@ -368,7 +368,8 @@ void main() {
     expect(image.fit, BoxFit.contain);
     expect(image.preserveDecodeAspectRatio, isTrue);
     expect(tester.getRect(movie).right, lessThan(tester.getRect(artwork).left));
-    expect(tester.getSize(spotlight).height, greaterThan(194));
+    expect(tester.getSize(spotlight).height, inInclusiveRange(176, 184));
+    expect(tester.getSize(artwork).height, greaterThanOrEqualTo(130));
 
     final resume = find.byWidgetPredicate(
       (widget) => widget is MediaLandscapeCard && widget.item.id == 'resume-1',

@@ -209,18 +209,24 @@ void main() {
     await tester.tap(find.byTooltip('下一项精选'));
     await tester.pumpAndSettle();
     expect(
-      find.descendant(of: action, matching: find.text('查看照片')),
+      find.descendant(of: spotlight, matching: find.text(_episode.name)),
       findsOneWidget,
+    );
+    expect(
+      find.descendant(of: spotlight, matching: find.text(_previousPhoto.name)),
+      findsNothing,
     );
     final scroll = find.byWidgetPredicate(
       (widget) =>
           widget is Scrollable && widget.axisDirection == AxisDirection.down,
     );
+    final photo = find.text(_previousPhoto.name);
+    await tester.scrollUntilVisible(photo, 150, scrollable: scroll);
+    await tester.pumpAndSettle();
     final position = tester.state<ScrollableState>(scroll).position;
-    position.jumpTo(24);
-    await tester.pump();
+    final photoOffset = position.pixels;
     final beforePhoto = (api.homeRequests, api.latestRequests);
-    await tester.tap(action);
+    await tester.tap(photo);
     await tester.pumpAndSettle();
     final viewer = find.byType(PhotoViewerScreen);
     expect(
@@ -235,12 +241,15 @@ void main() {
     );
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-    expect(position.pixels, 24);
+    expect(position.pixels, photoOffset);
+    expect(photo.hitTestable(), findsOneWidget);
+    expect((api.homeRequests, api.latestRequests), beforePhoto);
+    position.jumpTo(0);
+    await tester.pumpAndSettle();
     expect(
-      find.descendant(of: spotlight, matching: find.text(_previousPhoto.name)),
+      find.descendant(of: spotlight, matching: find.text(_episode.name)),
       findsOneWidget,
     );
-    expect((api.homeRequests, api.latestRequests), beforePhoto);
 
     await tester.tap(find.byTooltip('精选选项'));
     await tester.pumpAndSettle();
@@ -257,6 +266,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(spotlight, findsOneWidget);
     expect((api.homeRequests, api.latestRequests), beforePhoto);
+    if (find.byTooltip('上一项精选').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('上一项精选'));
+      await tester.pumpAndSettle();
+    }
+    expect(
+      find.descendant(of: spotlight, matching: find.text(_series.name)),
+      findsOneWidget,
+    );
 
     tester.view.physicalSize = const Size(390, 844);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -272,7 +289,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.descendant(of: spotlight, matching: find.text(_nextPhoto.name)),
+      find.descendant(of: spotlight, matching: find.text(_episode.name)),
       findsOneWidget,
     );
 
@@ -396,7 +413,7 @@ class _SpotlightApi extends _ShellApi {
   Future<HomeData> getHomeBase() async {
     homeRequests++;
     return const HomeData(
-      views: [_library],
+      views: [_spotlightLibrary],
       resume: [_episode],
       latestSections: [],
     );
@@ -510,6 +527,17 @@ const _library = EmbyItem(
   userData: EmbyUserData(),
 );
 
+const _spotlightLibrary = EmbyItem(
+  id: 'library-1',
+  name: 'Test Library',
+  type: 'CollectionFolder',
+  collectionType: 'mixed',
+  imageTags: {},
+  backdropImageTags: [],
+  genres: [],
+  userData: EmbyUserData(),
+);
+
 const _directory = EmbyItem(
   id: 'test-folder',
   name: 'Test Folder',
@@ -548,7 +576,7 @@ const _episode = EmbyItem(
   name: 'Episode for screen test',
   type: 'Episode',
   imageTags: {},
-  backdropImageTags: [],
+  backdropImageTags: ['episode-image'],
   genres: [],
   userData: EmbyUserData(),
 );
