@@ -671,6 +671,14 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
     );
   }
 
+  double _spotlightHeight(double availableWidth, bool wide, double growth) {
+    final width = availableWidth - 32;
+    final height = wide
+        ? (width / 4.6).clamp(176.0, 240.0)
+        : width * 9 / 16 + 124;
+    return height + growth * 3;
+  }
+
   @override
   Widget build(BuildContext context) {
     final wide = usesWideHomeNavigation(context);
@@ -680,91 +688,85 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
       40.0,
     );
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth - 32;
-        final baseHeight = wide
-            ? (width / 4.6).clamp(176.0, 240.0)
-            : width * 9 / 16 + 124;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: SizedBox(
-            height: baseHeight + textGrowth * 3,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  PageView.builder(
-                    controller: _pages,
-                    onPageChanged: _selectPage,
-                    itemCount: widget.entries.length,
-                    itemBuilder: (_, index) => _page(widget.entries[index], wide),
+      builder: (context, constraints) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: SizedBox(
+          height: _spotlightHeight(constraints.maxWidth, wide, textGrowth),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                PageView.builder(
+                  controller: _pages,
+                  onPageChanged: _selectPage,
+                  itemCount: widget.entries.length,
+                  itemBuilder: (_, index) => _page(widget.entries[index], wide),
+                ),
+                if (canFlip && _index > 0)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton.filledTonal(
+                      tooltip: '上一项精选',
+                      onPressed: () => _move(-1),
+                      icon: const Icon(Icons.navigate_before),
+                    ),
                   ),
-                  if (canFlip && _index > 0)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: IconButton.filledTonal(
-                        tooltip: '上一项精选',
-                        onPressed: () => _move(-1),
-                        icon: const Icon(Icons.navigate_before),
-                      ),
+                if (canFlip && _index < widget.entries.length - 1)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton.filledTonal(
+                      tooltip: '下一项精选',
+                      onPressed: () => _move(1),
+                      icon: const Icon(Icons.navigate_next),
                     ),
-                  if (canFlip && _index < widget.entries.length - 1)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: IconButton.filledTonal(
-                        tooltip: '下一项精选',
-                        onPressed: () => _move(1),
-                        icon: const Icon(Icons.navigate_next),
-                      ),
+                  ),
+                if (widget.onHide != null)
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: PopupMenuButton<bool>(
+                      tooltip: '精选选项',
+                      icon: const Icon(Icons.more_vert, color: Colors.white),
+                      onSelected: (_) => widget.onHide!(),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: true, child: Text('隐藏精选')),
+                      ],
                     ),
-                  if (widget.onHide != null)
-                    Align(
-                      alignment: Alignment.topRight,
-                      child: PopupMenuButton<bool>(
-                        tooltip: '精选选项',
-                        icon: const Icon(Icons.more_vert, color: Colors.white),
-                        onSelected: (_) => widget.onHide!(),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: true, child: Text('隐藏精选')),
+                  ),
+                if (widget.entries.length > 1)
+                  Positioned(
+                    right: 12,
+                    bottom: 10,
+                    child: Semantics(
+                      label: '精选第 ${_index + 1} 项，共 ${widget.entries.length} 项',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (
+                            var index = 0;
+                            index < widget.entries.length;
+                            index++
+                          )
+                            Container(
+                              width: 6,
+                              height: 6,
+                              margin: const EdgeInsets.only(left: 4),
+                              decoration: BoxDecoration(
+                                color: index == _index
+                                    ? Colors.white
+                                    : Colors.white54,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
                         ],
                       ),
                     ),
-                  if (widget.entries.length > 1)
-                    Positioned(
-                      right: 12,
-                      bottom: 10,
-                      child: Semantics(
-                        label: '精选第 ${_index + 1} 项，共 ${widget.entries.length} 项',
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (
-                              var index = 0;
-                              index < widget.entries.length;
-                              index++
-                            )
-                              Container(
-                                width: 6,
-                                height: 6,
-                                margin: const EdgeInsets.only(left: 4),
-                                decoration: BoxDecoration(
-                                  color: index == _index
-                                      ? Colors.white
-                                      : Colors.white54,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
