@@ -14,6 +14,7 @@ class EmbyImage extends StatelessWidget {
     this.alignment = Alignment.center,
     this.fadeInDuration = const Duration(milliseconds: 180),
     this.showFullArtwork = false,
+    this.preserveDecodeAspectRatio = false,
   });
 
   final EmbyImageRequest? request;
@@ -22,6 +23,7 @@ class EmbyImage extends StatelessWidget {
   final Alignment alignment;
   final Duration fadeInDuration;
   final bool showFullArtwork;
+  final bool preserveDecodeAspectRatio;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +51,10 @@ class EmbyImage extends StatelessWidget {
           cacheManager: embyImageCacheManager,
           errorListener: imageRequest.errorListener,
           memCacheWidth: maxWidth.clamp(64, imageRequest.decodeWidth),
-          memCacheHeight: maxHeight.clamp(64, imageRequest.decodeHeight),
+          // A single decode dimension keeps the intrinsic image ratio.
+          memCacheHeight: preserveDecodeAspectRatio
+              ? null
+              : maxHeight.clamp(64, imageRequest.decodeHeight),
           fit: fit,
           alignment: alignment,
           fadeInDuration: fadeInDuration,

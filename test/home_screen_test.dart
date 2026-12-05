@@ -295,6 +295,99 @@ void main() {
     expect(find.byType(PhotoViewerScreen), findsOneWidget);
   });
 
+  testWidgets('spotlight keeps artwork proportions and excludes photos', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _api((options, handler) {
+      final Object response;
+      if (options.path.endsWith('/Views')) {
+        response = [_views.first];
+      } else if (options.path.endsWith('/Items/Resume')) {
+        response = {
+          'Items': [_resumeItem],
+        };
+      } else if (options.path.endsWith('/Items/Latest')) {
+        response = [
+          for (var index = 0; index < 6; index++)
+            {
+              'Id': 'photo-$index',
+              'Name': '普通照片 $index',
+              'Type': 'Photo',
+              'ImageTags': {'Primary': 'photo-tag-$index'},
+            },
+          {
+            'Id': 'featured-movie',
+            'Name': '精选电影',
+            'Type': 'Movie',
+            'BackdropImageTags': ['backdrop-tag'],
+          },
+          {
+            'Id': 'featured-video',
+            'Name': '精选视频',
+            'Type': 'Video',
+            'ImageTags': {'Primary': 'video-tag'},
+          },
+        ];
+      } else {
+        response = {'Items': const []};
+      }
+      handler.resolve(_response(options, data: response));
+    }, withArtwork: false);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          appBar: AppBar(title: const Text('首页')),
+          body: HomeScreen(api: api),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final spotlight = find.byKey(const ValueKey('home-spotlight'));
+    final artwork = find
+        .descendant(
+          of: spotlight,
+          matching: find.byKey(const ValueKey('home-spotlight-artwork')),
+        )
+        .hitTestable();
+    final movie = find.descendant(of: spotlight, matching: find.text('精选电影'));
+    expect(movie.hitTestable(), findsOneWidget);
+    expect(
+      find.descendant(of: spotlight, matching: find.text('普通照片 0')),
+      findsNothing,
+    );
+    expect(artwork, findsOneWidget);
+    final image = tester.widget<EmbyImage>(artwork);
+    expect(image.fit, BoxFit.contain);
+    expect(image.preserveDecodeAspectRatio, isTrue);
+    expect(tester.getRect(movie).right, lessThan(tester.getRect(artwork).left));
+    expect(tester.getSize(spotlight).height, greaterThan(194));
+
+    final resume = find.byWidgetPredicate(
+      (widget) => widget is MediaLandscapeCard && widget.item.id == 'resume-1',
+    );
+    expect(tester.getRect(resume).bottom, lessThanOrEqualTo(768));
+
+    await tester.tap(find.byTooltip('下一项精选'));
+    await tester.pumpAndSettle();
+    final video = find.descendant(of: spotlight, matching: find.text('精选视频'));
+    expect(video.hitTestable(), findsOneWidget);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(video.hitTestable(), findsOneWidget);
+    expect(tester.getRect(artwork).bottom, lessThan(tester.getRect(video).top));
+    expect(find.byTooltip('下一项精选'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final type in ['Movie', 'Episode']) {
     testWidgets('spotlight plays a regular $type directly', (tester) async {
       tester.view.physicalSize = const Size(1024, 768);

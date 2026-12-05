@@ -390,9 +390,10 @@ class _HomeScreenState extends State<HomeScreen> {
         final featured = [
           for (final section in latestSections)
             for (final item in section.items)
-              if ((item.isPlayable || item.isSeries || item.isPhoto) &&
+              if (!item.isPhoto &&
+                  (item.isPlayable || item.isSeries) &&
                   (item.backdropImageTags.isNotEmpty ||
-                      (item.isPhoto && item.imageTags['Primary'] != null)) &&
+                      item.imageTags['Primary']?.isNotEmpty == true) &&
                   spotlightIds.add(item.id))
                 (section: section, item: item),
         ].take(6).toList(growable: false);
@@ -411,9 +412,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   selectedId: _selectedSpotlightId,
                   onPageSelected: (id) => _selectedSpotlightId = id,
                   onPlay: _play,
-                  onOpen: (entry) => entry.item.isPhoto
-                      ? _openShelfPhoto(entry.section, entry.item)
-                      : _openLatest(entry.section, entry.item),
+                  onOpen: (entry) => _openLatest(entry.section, entry.item),
                   onHide: widget.onCategorySettingsChanged == null
                       ? null
                       : _hideSpotlight,
@@ -575,83 +574,98 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
 
   Widget _page(_SpotlightEntry entry, bool wide) {
     final item = entry.item;
-    final playable =
-        item.canPlay && item.isPlayable && !item.isPhoto && !item.isSeries;
+    final playable = item.canPlay && item.isPlayable && !item.isSeries;
     final image =
         widget.api.imageRequest(item, type: 'Backdrop', maxWidth: 1000) ??
         widget.api.imageRequest(item, maxWidth: 1000);
-    return Stack(
-      fit: StackFit.expand,
+    final artwork = EmbyImage(
+      key: const ValueKey('home-spotlight-artwork'),
+      request: image,
+      fit: BoxFit.contain,
+      preserveDecodeAspectRatio: true,
+    );
+    final info = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        EmbyImage(request: image),
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.bottomCenter,
-              end: Alignment.topCenter,
-              colors: [Colors.black87, Colors.transparent],
-              stops: [0, .86],
-            ),
+        Text(
+          item.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w800,
           ),
         ),
-        Align(
-          alignment: Alignment.bottomLeft,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(wide ? 60 : 12, 8, 12, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            FilledButton.icon(
+              key: const ValueKey('home-spotlight-primary'),
+              onPressed: playable
+                  ? () => widget.onPlay(item)
+                  : () => widget.onOpen(entry),
+              icon: Icon(
+                playable
+                    ? Icons.play_arrow_rounded
+                    : item.isSeries
+                    ? Icons.list
+                    : Icons.info_outline,
+              ),
+              label: Text(playable ? '播放' : item.isSeries ? '选集' : '详情'),
+            ),
+            if (playable)
+              FilledButton.tonalIcon(
+                onPressed: () => widget.onOpen(entry),
+                icon: const Icon(Icons.info_outline),
+                label: const Text('详情'),
+              ),
+          ],
+        ),
+      ],
+    );
+    return ColoredBox(
+      color: const Color(0xFF202629),
+      child: wide
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
+                Expanded(
+                  flex: 4,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(52, 12, 12, 12),
+                      child: info,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      key: const ValueKey('home-spotlight-primary'),
-                      onPressed: playable
-                          ? () => widget.onPlay(item)
-                          : () => widget.onOpen(entry),
-                      icon: Icon(
-                        playable
-                            ? Icons.play_arrow_rounded
-                            : item.isPhoto
-                            ? Icons.photo_library_outlined
-                            : item.isSeries
-                            ? Icons.list
-                            : Icons.info_outline,
-                      ),
-                      label: Text(
-                        playable
-                            ? '播放'
-                            : item.isPhoto
-                            ? '查看照片'
-                            : item.isSeries
-                            ? '选集'
-                            : '详情',
-                      ),
-                    ),
-                    if (playable)
-                      FilledButton.tonalIcon(
-                        onPressed: () => widget.onOpen(entry),
-                        icon: const Icon(Icons.info_outline),
-                        label: const Text('详情'),
-                      ),
-                  ],
+                Expanded(
+                  flex: 5,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 12, 52, 18),
+                    child: artwork,
+                  ),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    child: artwork,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                  child: info,
                 ),
               ],
             ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -668,8 +682,10 @@ class _HomeSpotlightState extends State<_HomeSpotlight> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: SizedBox(
           height:
-              ((constraints.maxWidth - 32) / 2.4).clamp(160.0, 178.0) +
-              textGrowth * 2,
+              (wide
+                  ? ((constraints.maxWidth - 32) / 4.6).clamp(176.0, 240.0)
+                  : (constraints.maxWidth - 32) * 9 / 16 + 124) +
+              textGrowth * 3,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Stack(
