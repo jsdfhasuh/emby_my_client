@@ -65,6 +65,56 @@ void main() {
     },
   );
 
+  test(
+    'returning from fullscreen discards stale inline progress only for that video',
+    () async {
+      final harness = _SessionHarness();
+      final coordinator = InlinePlaybackCoordinator(factory: harness.create);
+      await coordinator.activate(_video('a'));
+      harness.sessions.single.setPosition(const Duration(seconds: 37));
+      await coordinator.deactivate();
+      var reads = 0;
+      coordinator.refreshResumeOnNextPlay('a', () async {
+        reads++;
+        return const Duration(minutes: 3);
+      });
+      await coordinator.activate(_video('b'));
+      expect(reads, 0);
+      await coordinator.activate(_video('a'));
+      expect(reads, 1);
+      expect(
+        harness.sessions.last.resumePositions.single,
+        const Duration(minutes: 3),
+      );
+      await coordinator.shutdown();
+      coordinator.dispose();
+    },
+  );
+
+  test('mute applies before autoplay on swipe and retry', () async {
+    final harness = _SessionHarness();
+    final coordinator = InlinePlaybackCoordinator(factory: harness.create);
+    await coordinator.activate(_video('a'));
+    await coordinator.setMuted(true);
+    await coordinator.activate(_video('b'));
+    await coordinator.retry();
+    expect(
+      harness.events,
+      containsAllInOrder([
+        'mute:a:true',
+        'mute:b:true',
+        'play:b',
+        'mute:b:true',
+        'play:b',
+      ]),
+    );
+    await coordinator.setMuted(false);
+    await coordinator.activate(_video('c'));
+    expect(harness.events, isNot(contains('mute:c:true')));
+    await coordinator.shutdown();
+    coordinator.dispose();
+  });
+
   test('video switch fully closes A before creating B', () async {
     final harness = _SessionHarness();
     final coordinator = InlinePlaybackCoordinator(factory: harness.create);
@@ -818,7 +868,7 @@ class _SessionHarness {
 }
 
 class _FakeInlinePlaybackSession extends ChangeNotifier
-    implements InlinePlaybackSession {
+    implements InlinePlaybackSession, InlinePlaybackVolume {
   _FakeInlinePlaybackSession({
     required this.itemId,
     required this.harness,
@@ -903,6 +953,11 @@ class _FakeInlinePlaybackSession extends ChangeNotifier
         isBuffering: false,
       ),
     );
+  }
+
+  @override
+  Future<void> setMuted(bool muted) async {
+    harness.events.add('mute:$itemId:$muted');
   }
 
   @override

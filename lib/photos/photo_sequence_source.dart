@@ -5,11 +5,15 @@ import '../models/emby_models.dart';
 
 enum MediaViewerMode {
   photosOnly,
+  photosAndVideos,
   homeMedia;
 
   bool accepts(EmbyItem item) => switch (this) {
     MediaViewerMode.photosOnly => item.isPhoto,
-    MediaViewerMode.homeMedia => item.isPhoto || item.isPlayable,
+    MediaViewerMode.photosAndVideos => item.isPhoto || item.type == 'Video',
+    MediaViewerMode.homeMedia =>
+      item.isPhoto ||
+          (item.isPlayable && !item.isLibraryContainer && !item.isSeries),
   };
 }
 

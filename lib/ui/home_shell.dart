@@ -401,6 +401,7 @@ class _HomeShellState extends State<HomeShell> {
         api: api,
         downloads: downloads,
         categorySettings: widget.controller.libraryCategorySettings,
+        sortPreferenceStore: widget.controller.librarySortPreferenceStore,
         libraryScanService: widget.controller.libraryScanService,
         navigationActions: _navigationActions,
       ),

@@ -167,8 +167,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             libraryScanService: widget.libraryScanService,
             navigationActions: widget.navigationActions,
             platformCapabilities: widget.platformCapabilities,
-            initialState: initialPreference.browseState,
-            initialDensity: initialPreference.density,
+            initialPreference: initialPreference,
           ),
         ),
       );
@@ -400,10 +399,13 @@ class LibraryBrowseScreen extends StatefulWidget {
     this.navigationActions,
     this.platformCapabilities,
     this.sortPreferenceStore,
-    this.initialState = const LibraryBrowseState(),
-    this.initialDensity,
+    LibraryBrowseState initialState = const LibraryBrowseState(),
+    LibraryViewDensity? initialDensity,
+    this.initialPreference,
     LibraryContentProfile? profile,
   }) : libraryRoot = view,
+       initialState = initialPreference?.browseState ?? initialState,
+       initialDensity = initialPreference?.density ?? initialDensity,
        ancestors = const [],
        viewSession = null,
        profile =
@@ -427,6 +429,7 @@ class LibraryBrowseScreen extends StatefulWidget {
     this.viewSession,
     LibraryContentProfile? profile,
   }) : initialDensity = null,
+       initialPreference = null,
        assert(initialState.scope == LibraryBrowseScope.directory),
        profile =
            profile ??
@@ -449,6 +452,7 @@ class LibraryBrowseScreen extends StatefulWidget {
     EmbyItem? libraryRoot,
     LibraryContentProfile? profile,
   }) : initialDensity = null,
+       initialPreference = null,
        libraryRoot = libraryRoot ?? view,
        ancestors = const [],
        initialState = initialState ?? LibraryBrowseState.facet(facet),
@@ -472,6 +476,7 @@ class LibraryBrowseScreen extends StatefulWidget {
   final List<(String, Route<dynamic>)> ancestors;
   final LibrarySortPreferenceStore? sortPreferenceStore;
   final LibraryBrowseState initialState;
+  final LibrarySortPreference? initialPreference;
   final LibraryViewDensity? initialDensity;
   final LibraryViewSession? viewSession;
   final _LibraryBrowsePageKind _pageKind;
@@ -598,6 +603,7 @@ class _LibraryBrowseToolbar extends StatelessWidget {
   const _LibraryBrowseToolbar({
     required this.primaryResultLabel,
     required this.scanProgressLabel,
+    required this.watchSummary,
     required this.sortBy,
     required this.sortOrder,
     required this.showPlaybackActions,
@@ -620,6 +626,7 @@ class _LibraryBrowseToolbar extends StatelessWidget {
 
   final String primaryResultLabel;
   final String? scanProgressLabel;
+  final String? watchSummary;
   final LibrarySortBy sortBy;
   final LibrarySortOrder sortOrder;
   final bool showPlaybackActions;
@@ -693,35 +700,50 @@ class _LibraryBrowseToolbar extends StatelessWidget {
       key: const ValueKey('library-toolbar-summary-region'),
       constraints: BoxConstraints(
         minWidth: largeLayout ? 150 : 56,
-        maxWidth: largeLayout ? 230 : 88,
+        maxWidth: largeLayout
+            ? 230
+            : watchSummary != null
+            ? 164
+            : 88,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            primaryResultLabel,
-            key: const ValueKey('library-result-summary'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (scanProgressLabel case final progress?)
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
-              progress,
-              key: const ValueKey('library-scan-progress'),
+              primaryResultLabel,
+              key: const ValueKey('library-result-summary'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurfaceVariant.withValues(alpha: 0.78),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
               ),
             ),
-        ],
+            if (watchSummary case final summary?)
+              Text(
+                summary,
+                key: const ValueKey('library-directory-watch-summary'),
+                maxLines: 1,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            if (scanProgressLabel case final progress?)
+              Text(
+                progress,
+                key: const ValueKey('library-scan-progress'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurfaceVariant.withValues(alpha: 0.78),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1213,7 +1235,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   bool get _isRoot => widget._pageKind == _LibraryBrowsePageKind.root;
 
-  bool get _canPersistRootSort => _isRoot && _state.scope.supportsSorting;
+  bool get _isSubdirectory =>
+      widget._pageKind == _LibraryBrowsePageKind.directory;
+
+  String get _preferenceKey {
+    final id = widget.view.id.trim();
+    return _isSubdirectory && id.isNotEmpty ? 'directory:$id' : id;
+  }
 
   Set<LibraryBrowseScope> get _visibleScopes =>
       widget.profile.visibleScopes(widget.categorySettings);
@@ -1325,6 +1353,19 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       _state.scope == LibraryBrowseScope.directory &&
       (_state.mediaType != LibraryMediaType.all ||
           _state.playedFilter != LibraryPlayedFilter.all);
+
+  String? get _directoryWatchSummary {
+    if (_state.scope != LibraryBrowseScope.directory) return null;
+    final snapshot = _reloadDisplaySnapshot;
+    return directoryWatchSummary(
+      _displayItems,
+      partial:
+          (snapshot?.hasMore ?? _hasMore) ||
+          (snapshot?.loadFailed ?? _loadFailed) ||
+          (snapshot?.totalDirty ?? _resultTotalDirty),
+      filtered: _filtersDirectory,
+    );
+  }
 
   LibraryResultStatistics get _statistics => LibraryResultStatistics(
     state: _state,
@@ -1498,15 +1539,22 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   void initState() {
     super.initState();
     _initializeViewSession();
-    _rootPreference = LibrarySortPreference(
-      scope: widget.initialState.scope,
-      sortBy: widget.initialState.sortBy,
-      sortOrder: widget.initialState.sortOrder,
-    );
-    _state = reduceLibraryBrowseState(
-      widget.initialState,
-      _capabilitiesEvent(),
-    );
+    _rootPreference =
+        widget.initialPreference ??
+        LibrarySortPreference(
+          scope: widget.initialState.scope,
+          sortBy: widget.initialState.sortBy,
+          sortOrder: widget.initialState.sortOrder,
+          directoryMediaType:
+              widget.initialState.scope == LibraryBrowseScope.directory
+              ? widget.initialState.mediaType
+              : LibraryMediaType.all,
+          directoryPlayedFilter:
+              widget.initialState.scope == LibraryBrowseScope.directory
+              ? widget.initialState.playedFilter
+              : LibraryPlayedFilter.all,
+        );
+    _state = _restoreAvailableFilters(widget.initialState);
     if (_isRoot && _state.scope.supportsSorting) {
       _state = _state.copyWith(
         sortBy: _rootPreference.sortBy,
@@ -1540,7 +1588,45 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         return false;
       },
     );
+    if (_isSubdirectory && widget.sortPreferenceStore != null) {
+      unawaited(_restoreDirectory());
+    } else {
+      _startCurrentResultLoad();
+    }
+  }
+
+  Future<void> _restoreDirectory() async {
+    final generation = _generation;
+    _loading = true;
+    final preference = await restoreLibraryRootPreference(
+      api: widget.api,
+      libraryId: _preferenceKey,
+      store: widget.sortPreferenceStore,
+    );
+    if (!mounted || generation != _generation) return;
+    setState(() {
+      _loading = false;
+      // Without an explicit preference keep the state inherited from the parent.
+      if (preference.scope == LibraryBrowseScope.directory) {
+        _state = _restoreAvailableFilters(preference.browseState);
+      }
+    });
     _startCurrentResultLoad();
+  }
+
+  LibraryBrowseState _restoreAvailableFilters(LibraryBrowseState state) {
+    final next = reduceLibraryBrowseState(state, _capabilitiesEvent());
+    // Search can open this folder without knowing it belongs to a photo library.
+    if (next.scope != LibraryBrowseScope.directory ||
+        widget.profile.kind != LibraryContentProfileKind.photos) {
+      return next;
+    }
+    return next.copyWith(
+      mediaType: LibraryMediaType.all,
+      playedFilter: next.playedFilter == LibraryPlayedFilter.inProgress
+          ? LibraryPlayedFilter.all
+          : next.playedFilter,
+    );
   }
 
   @override
@@ -2517,10 +2603,10 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     }
   }
 
-  Future<void> _saveRootSortPreference(LibrarySortPreference preference) async {
+  Future<void> _savePreference(LibrarySortPreference preference) async {
     final store = widget.sortPreferenceStore;
-    final libraryId = widget.view.id.trim();
-    if (!_isRoot || store == null || libraryId.isEmpty) return;
+    final libraryId = _preferenceKey;
+    if (store == null || libraryId.isEmpty) return;
     try {
       await store.updateSort(
         ServerScope.fromSession(widget.api.session),
@@ -2538,7 +2624,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   void _dispatch(LibraryBrowseEvent event) {
-    final shouldSaveSort = _canPersistRootSort && event is LibrarySortChanged;
+    final shouldSaveSort =
+        (_isRoot || _isSubdirectory) &&
+        _state.scope.supportsSorting &&
+        event is LibrarySortChanged;
+    final shouldSaveFilters =
+        _state.scope == LibraryBrowseScope.directory &&
+        event is LibraryFiltersApplied;
     final shouldSaveScope =
         _isRoot &&
         event is LibraryScopeSelected &&
@@ -2547,21 +2639,36 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     var next = reduceLibraryBrowseState(_state, event);
     if (shouldClearSort) {
       _rootPreference = defaultLibrarySortPreference;
-      unawaited(_saveRootSortPreference(_rootPreference));
+      unawaited(_savePreference(_rootPreference));
     } else if (_isRoot &&
         next.scope != _state.scope &&
         next.scope.supportsSorting) {
       // Category/tag lists normalize their sort; keep the user's media sort.
-      next = normalizeLibraryBrowseState(
+      final restoreFilters =
+          next.scope == LibraryBrowseScope.directory &&
+          (_rootPreference.directoryMediaType != LibraryMediaType.all ||
+              _rootPreference.directoryPlayedFilter != LibraryPlayedFilter.all);
+      next = _restoreAvailableFilters(
         next.copyWith(
           sortBy: _rootPreference.sortBy,
           sortOrder: _rootPreference.sortOrder,
+          mediaType: restoreFilters ? _rootPreference.directoryMediaType : null,
+          playedFilter: restoreFilters
+              ? _rootPreference.directoryPlayedFilter
+              : null,
         ),
       );
     }
-    if (shouldSaveSort || shouldSaveScope) {
+    if (shouldSaveSort || shouldSaveScope || shouldSaveFilters) {
+      final directory = next.scope == LibraryBrowseScope.directory;
       _rootPreference = LibrarySortPreference(
         scope: next.scope,
+        directoryMediaType: directory
+            ? next.mediaType
+            : _rootPreference.directoryMediaType,
+        directoryPlayedFilter: directory
+            ? next.playedFilter
+            : _rootPreference.directoryPlayedFilter,
         sortBy: next.scope.supportsSorting
             ? next.sortBy
             : _rootPreference.sortBy,
@@ -2569,7 +2676,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
             ? next.sortOrder
             : _rootPreference.sortOrder,
       );
-      unawaited(_saveRootSortPreference(_rootPreference));
+      unawaited(_savePreference(_rootPreference));
     }
     if (identical(next, _state) || next == _state) return;
     _cancelPendingLocalScanPositionRestore();
@@ -2753,10 +2860,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     final api = widget.api;
     final viewId = widget.view.id;
     final profile = widget.profile;
-    final viewerMode =
-        profile.kind == LibraryContentProfileKind.homeVideosAndPhotos
-        ? MediaViewerMode.homeMedia
-        : MediaViewerMode.photosOnly;
+    final viewerMode = libraryViewerMode(profile, state.scope);
     Future<EmbyItemPage> loadPage({
       required int startIndex,
       required int limit,
@@ -2949,19 +3053,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         );
         _syncViewDensity();
       case LibraryEntryAction.openDetail:
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => ItemDetailScreen(
-              api: widget.api,
-              initialItem: item,
-              downloads: widget.downloads,
-              navigationActions: widget.navigationActions,
-              platformCapabilities: widget.platformCapabilities,
-              libraryOrigin: _libraryBrowseOrigin,
-            ),
-          ),
-        );
-        _syncViewDensity();
+        await _openDetails(item);
         if (!mounted) return;
         try {
           await _refreshUserData([item.id]);
@@ -3121,6 +3213,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                     LibraryWatchStatusOverlay(
                       status: status,
                       isFavorite: item.userData.isFavorite,
+                      showBadge: false,
                     ),
                     MediaCardMarkers(item: item, confirmedPartCount: count),
                   ],
@@ -3141,13 +3234,24 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  Text(
-                    item.subtitle,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(height: 1.3),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Row(
+                    spacing: 8,
+                    children: [
+                      if (status != null)
+                        Flexible(
+                          child: LibraryWatchStatusBadge(status: status),
+                        ),
+                      Expanded(
+                        child: Text(
+                          item.subtitle,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodySmall?.copyWith(height: 1.3),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -3202,11 +3306,32 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
   }
 
+  Future<void> _openDetails(EmbyItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ItemDetailScreen(
+          api: widget.api,
+          initialItem: item,
+          downloads: widget.downloads,
+          navigationActions: widget.navigationActions,
+          platformCapabilities: widget.platformCapabilities,
+          libraryOrigin: _libraryBrowseOrigin,
+        ),
+      ),
+    );
+    _syncViewDensity();
+  }
+
   Future<void> _showQuickActions(EmbyItem item) => showMediaQuickActions(
     context,
     api: widget.api,
     item: item,
     downloads: widget.downloads,
+    onDetails:
+        resolveLibraryEntryAction(widget.profile, _state.scope, item) ==
+            LibraryEntryAction.openPhoto
+        ? () => _openDetails(item)
+        : null,
     refresh: () => _refreshUserData([item.id]),
   );
 
@@ -3278,6 +3403,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                         child: _LibraryBrowseToolbar(
                           primaryResultLabel: _countLabel,
                           scanProgressLabel: _statistics.scanProgressLabel,
+                          watchSummary: _directoryWatchSummary,
                           sortBy: _state.sortBy,
                           sortOrder: _state.sortOrder,
                           showPlaybackActions:

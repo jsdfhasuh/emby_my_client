@@ -19,17 +19,30 @@ class LibrarySortPreference {
     required this.sortOrder,
     this.scope = LibraryBrowseScope.media,
     this.density = LibraryViewDensity.auto,
+    this.directoryMediaType = LibraryMediaType.all,
+    this.directoryPlayedFilter = LibraryPlayedFilter.all,
   });
 
   final LibrarySortBy sortBy;
   final LibrarySortOrder sortOrder;
   final LibraryBrowseScope scope;
   final LibraryViewDensity density;
+  final LibraryMediaType directoryMediaType;
+  final LibraryPlayedFilter directoryPlayedFilter;
 
   bool get isDefault => this == defaultLibrarySortPreference;
 
-  LibraryBrowseState get browseState =>
-      LibraryBrowseState(scope: scope, sortBy: sortBy, sortOrder: sortOrder);
+  LibraryBrowseState get browseState => LibraryBrowseState(
+    scope: scope,
+    sortBy: sortBy,
+    sortOrder: sortOrder,
+    mediaType: scope == LibraryBrowseScope.directory
+        ? directoryMediaType
+        : LibraryMediaType.all,
+    playedFilter: scope == LibraryBrowseScope.directory
+        ? directoryPlayedFilter
+        : LibraryPlayedFilter.all,
+  );
 
   LibrarySortPreference copyWith({LibraryViewDensity? density}) =>
       LibrarySortPreference(
@@ -37,6 +50,8 @@ class LibrarySortPreference {
         sortOrder: sortOrder,
         scope: scope,
         density: density ?? this.density,
+        directoryMediaType: directoryMediaType,
+        directoryPlayedFilter: directoryPlayedFilter,
       );
 
   Map<String, String> toJson() => {
@@ -44,6 +59,10 @@ class LibrarySortPreference {
     'sortOrder': sortOrder.name,
     'scope': scope.name,
     'density': density.name,
+    if (directoryMediaType != LibraryMediaType.all)
+      'directoryMediaType': directoryMediaType.name,
+    if (directoryPlayedFilter != LibraryPlayedFilter.all)
+      'directoryPlayedFilter': directoryPlayedFilter.name,
   };
 
   static LibrarySortPreference? fromJson(Object? value) {
@@ -60,6 +79,16 @@ class LibrarySortPreference {
       sortBy: sortBy,
       sortOrder: sortOrder,
       scope: scope ?? LibraryBrowseScope.media,
+      directoryMediaType:
+          LibraryMediaType.values
+              .where((type) => type.name == value['directoryMediaType'])
+              .firstOrNull ??
+          LibraryMediaType.all,
+      directoryPlayedFilter:
+          LibraryPlayedFilter.values
+              .where((filter) => filter.name == value['directoryPlayedFilter'])
+              .firstOrNull ??
+          LibraryPlayedFilter.all,
       density:
           LibraryViewDensity.values
               .where((candidate) => candidate.name == value['density'])
@@ -75,10 +104,19 @@ class LibrarySortPreference {
           sortBy == other.sortBy &&
           sortOrder == other.sortOrder &&
           scope == other.scope &&
+          directoryMediaType == other.directoryMediaType &&
+          directoryPlayedFilter == other.directoryPlayedFilter &&
           density == other.density;
 
   @override
-  int get hashCode => Object.hash(sortBy, sortOrder, scope, density);
+  int get hashCode => Object.hash(
+    sortBy,
+    sortOrder,
+    scope,
+    density,
+    directoryMediaType,
+    directoryPlayedFilter,
+  );
 }
 
 LibrarySortBy? _sortByFromName(Object? value) {

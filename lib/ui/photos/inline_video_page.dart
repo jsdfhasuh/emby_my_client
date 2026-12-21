@@ -147,14 +147,24 @@ class _InlineVideoPageState extends State<InlineVideoPage> {
     );
   }
 
-  Widget _buildInactiveIcon() => Center(
-    child: Icon(
+  Widget _buildInactiveIcon() {
+    final icon = Icon(
       Icons.play_circle_outline,
       key: ValueKey('inline-video-inactive-${widget.itemId}'),
       size: 68,
       color: Colors.white70,
-    ),
-  );
+    );
+    return Center(
+      child: widget.isActive
+          ? IconButton(
+              tooltip: '播放',
+              onPressed: widget.onPlay,
+              iconSize: 68,
+              icon: icon,
+            )
+          : icon,
+    );
+  }
 
   Widget _buildLoadingIndicator() => Center(
     child: SizedBox.square(
@@ -231,12 +241,25 @@ class _InlineVideoPageState extends State<InlineVideoPage> {
                   onPressed: state.isPlaying ? widget.onPause : widget.onPlay,
                   icon: Icon(state.isPlaying ? Icons.pause : Icons.play_arrow),
                 ),
-                Text(
-                  _formatDuration(position),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _formatDuration(position),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (state.duration > Duration.zero)
+                      Text(
+                        '${position.inMicroseconds * 100 ~/ duration.inMicroseconds}%',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
                 ),
                 Expanded(
                   child: Slider(

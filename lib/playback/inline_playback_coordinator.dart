@@ -18,6 +18,8 @@ class InlinePlaybackCoordinator extends ChangeNotifier {
 
   final InlinePlaybackSessionFactory _factory;
   final Map<String, Duration> _resumePositions = {};
+  final Map<String, Future<Duration> Function()> _resumeRefreshes = {};
+  bool _muted = false;
   final Map<InlinePlaybackSession, Future<void>> _retirements = {};
   final Map<InlinePlaybackSession, Future<void>> _quiescences = {};
   final Set<InlinePlaybackSession> _retiringSessions = {};
@@ -123,7 +125,18 @@ class InlinePlaybackCoordinator extends ChangeNotifier {
     });
   }
 
+  /// A separate player may have advanced past our last inline position.
+  /// Defer the server read until this video is actually opened again.
+  void refreshResumeOnNextPlay(
+    String itemId,
+    Future<Duration> Function() read,
+  ) {
+    _resumePositions.remove(itemId);
+    _resumeRefreshes[itemId] = read;
+  }
+
   Future<void> setMuted(bool muted) {
+    _muted = muted;
     final session = _session;
     if (session is! InlinePlaybackVolume || _shuttingDown) {
       return Future.value();
@@ -374,6 +387,13 @@ class InlinePlaybackCoordinator extends ChangeNotifier {
   ) async {
     InlinePlaybackSession? session;
     try {
+      final refresh = _resumeRefreshes[item.id];
+      if (refresh != null) {
+        final position = await refresh();
+        if (!_isCurrent(item.id, generation)) return;
+        _resumePositions[item.id] = position;
+        _resumeRefreshes.remove(item.id);
+      }
       session = await _factory(item);
       if (!_isCurrent(item.id, generation)) {
         final quiescence = _beginRetirementQuiescence(session);
@@ -410,6 +430,10 @@ class InlinePlaybackCoordinator extends ChangeNotifier {
         await _retireSession(session, quiescence: quiescence);
         if (_isCurrent(item.id, generation)) _publish(startedState);
         return;
+      }
+      if (_muted && session is InlinePlaybackVolume) {
+        await (session as InlinePlaybackVolume).setMuted(true);
+        if (!_matches(session, item.id, generation)) return;
       }
       if (_lifecycleSuspended) {
         await _ensureLifecyclePaused(session);

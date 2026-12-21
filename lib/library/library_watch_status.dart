@@ -2,6 +2,32 @@ import '../models/emby_models.dart';
 
 enum LibraryWatchState { unwatched, inProgress, watched }
 
+/// Count files in the current result only. Folder and series counts can
+/// include descendants, so they must never enter this denominator.
+String? directoryWatchSummary(
+  Iterable<EmbyItem> items, {
+  required bool partial,
+  required bool filtered,
+}) {
+  var watched = 0;
+  var total = 0;
+  for (final item in items) {
+    final status = LibraryWatchStatus.forItem(item);
+    if (status == null) continue;
+    total++;
+    if (status.state == LibraryWatchState.watched) watched++;
+  }
+  if (total == 0) return null;
+  final range = partial
+      ? '已加载文件'
+      : filtered
+      ? '筛选结果'
+      : '';
+  final prefix = range.isEmpty ? '' : '$range · ';
+  final percent = watched * 100 ~/ total;
+  return '$prefix已看 $watched/$total · $percent%';
+}
+
 /// The visible state of a single photo or playable video.
 ///
 /// A position or percentage means watching has started, but only the server's

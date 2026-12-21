@@ -250,36 +250,46 @@ void main() {
     await api.dispose();
   });
 
-  testWidgets('directory media open details and folders open nested identity', (
-    tester,
-  ) async {
-    _setCompactView(tester);
-    final api = _mixedDirectoryApi();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: LibraryBrowseScreen.directory(api: api, view: _folder),
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'directory movies and shows open details and video keeps a details action',
+    (tester) async {
+      _setCompactView(tester);
+      final api = _mixedDirectoryApi();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LibraryBrowseScreen.directory(api: api, view: _folder),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('library-section-bar')), findsNothing);
-    for (final id in ['movie', 'series', 'episode', 'video']) {
-      await tester.tap(find.byKey(ValueKey('library-group-$id')));
+      expect(find.byKey(const ValueKey('library-section-bar')), findsNothing);
+      for (final id in ['movie', 'series', 'episode']) {
+        await tester.tap(find.byKey(ValueKey('library-group-$id')));
+        await tester.pumpAndSettle();
+        expect(find.byType(ItemDetailScreen), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byKey(ValueKey('library-group-$id')), findsOneWidget);
+      }
+
+      await tester.longPress(find.byKey(const ValueKey('library-group-video')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看详情'));
       await tester.pumpAndSettle();
       expect(find.byType(ItemDetailScreen), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.byKey(ValueKey('library-group-$id')), findsOneWidget);
-    }
+      await tester.tap(
+        find.byKey(const ValueKey('library-group-child-folder')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, '子目录'), findsOneWidget);
+      expect(find.byKey(const ValueKey('library-section-bar')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('library-group-child-folder')));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, '子目录'), findsOneWidget);
-    expect(find.byKey(const ValueKey('library-section-bar')), findsNothing);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await api.dispose();
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await api.dispose();
+    },
+  );
 
   testWidgets(
     'facet identity hides root scope controls and keeps media tools',

@@ -85,6 +85,53 @@ void main() {
     expect(await store.load(_firstScope, _libraryA), _playCountDescending);
   });
 
+  test(
+    'directory filters survive density updates and store recreation',
+    () async {
+      final store = SharedPreferencesLibrarySortPreferenceStore(
+        preferences: backend.preferences,
+      );
+      const preference = LibrarySortPreference(
+        scope: LibraryBrowseScope.directory,
+        sortBy: LibrarySortBy.dateAdded,
+        sortOrder: LibrarySortOrder.descending,
+        directoryMediaType: LibraryMediaType.video,
+        directoryPlayedFilter: LibraryPlayedFilter.inProgress,
+      );
+      await store.updateSort(_firstScope, _libraryA, preference);
+      await store.updateDensity(
+        _firstScope,
+        _libraryA,
+        LibraryViewDensity.details,
+      );
+      final reopened = SharedPreferencesLibrarySortPreferenceStore(
+        preferences: backend.preferences,
+      );
+      final restored = await reopened.load(_firstScope, _libraryA);
+      expect(
+        restored,
+        preference.copyWith(density: LibraryViewDensity.details),
+      );
+      expect(restored?.browseState.mediaType, LibraryMediaType.video);
+      expect(
+        restored?.browseState.playedFilter,
+        LibraryPlayedFilter.inProgress,
+      );
+      expect(await reopened.load(_secondUserScope, _libraryA), isNull);
+      expect(
+        LibrarySortPreference.fromJson({
+          ...preference.toJson(),
+          'directoryMediaType': 'future',
+          'directoryPlayedFilter': 1,
+        })?.browseState,
+        const LibraryBrowseState.directory(
+          sortBy: LibrarySortBy.dateAdded,
+          sortOrder: LibrarySortOrder.descending,
+        ),
+      );
+    },
+  );
+
   test('unknown densities fall back to auto without dropping sorting', () {
     expect(
       LibrarySortPreference.fromJson({

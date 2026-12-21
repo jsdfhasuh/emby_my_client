@@ -8,9 +8,60 @@ import 'package:emby_my_client/ui/library_screen.dart';
 import 'package:emby_my_client/ui/photos/photo_viewer_screen.dart';
 import 'package:emby_my_client/ui/widgets/library_directory_entry_card.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'tapping a directory video opens its page and swipes past folders',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (_) async => null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final api = _ViewerRefreshApi([
+        _item('photo', 'Photo'),
+        _item('first-video', 'Video'),
+        _item('folder', 'Folder'),
+        _item('next-video', 'Video'),
+      ]);
+      addTearDown(api.dispose);
+      // Exercise the real directory route without starting a native player.
+      api.browseState.cached('fixture', null, disconnected: true);
+      await _pumpDirectory(tester, api, const LibraryBrowseState.directory());
+      await tester.tap(find.byKey(const ValueKey('library-group-first-video')));
+      await tester.pumpAndSettle();
+      final viewer = tester.widget<PhotoViewerScreen>(
+        find.byType(PhotoViewerScreen),
+      );
+      expect(viewer.source, isA<DirectoryPhotoSource>());
+      expect(viewer.source.initialItemId, 'first-video');
+      expect(find.text('2 / 3'), findsOneWidget);
+
+      for (final (dx, title, position) in const [
+        (-800.0, 'next-video', '3 / 3'),
+        (800.0, 'first-video', '2 / 3'),
+        (800.0, 'photo', '1 / 3'),
+      ]) {
+        await tester.drag(find.byType(PageView), Offset(dx, 0));
+        await tester.pumpAndSettle();
+        expect(find.text(title), findsOneWidget);
+        expect(find.text(position), findsOneWidget);
+      }
+
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhotoViewerScreen), findsNothing);
+      expect(find.byKey(const ValueKey('library-group-photo')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'returning a viewed photo refreshes filtered directory membership',
     (tester) async {
@@ -74,63 +125,70 @@ void main() {
     },
   );
 
-  testWidgets(
-    'returning mixed playback refreshes touched video status without a websocket',
-    (tester) async {
-      final api = _ViewerRefreshApi([
-        _item('folder', 'Folder'),
-        _item('photo', 'Photo'),
-        _item('video', 'Video'),
-      ]);
-      addTearDown(api.dispose);
-      await _pumpDirectory(tester, api, const LibraryBrowseState.directory());
-      final before = tester.widget<LibraryDirectoryEntryCard>(
-        find.byKey(const ValueKey('library-group-video')),
-      );
-      expect(before.item.userData.isPlayed, isFalse);
+  for (final (data, label) in const [
+    (EmbyUserData(isPlayed: true, playCount: 1), '已观看'),
+    (EmbyUserData(playedPercentage: 30), '观看中 30%'),
+  ]) {
+    testWidgets(
+      'returning mixed playback refreshes $label without a websocket',
+      (tester) async {
+        final api = _ViewerRefreshApi([
+          _item('folder', 'Folder'),
+          _item('photo', 'Photo'),
+          _item('video', 'Video'),
+        ]);
+        addTearDown(api.dispose);
+        await _pumpDirectory(tester, api, const LibraryBrowseState.directory());
+        final before = tester.widget<LibraryDirectoryEntryCard>(
+          find.byKey(const ValueKey('library-group-video')),
+        );
+        expect(before.item.userData.isPlayed, isFalse);
 
-      final viewer = await _openPhoto(tester);
-      api.setUserData(
-        'video',
-        const EmbyUserData(isPlayed: true, playCount: 1),
-      );
-      // The returned browsing snapshot deliberately still contains old data.
-      // Playback completion must trigger a fresh user-data request.
-      _returnViewer(
-        tester,
-        viewer,
-        changedIds: {'video'},
-        currentItemId: 'video',
-      );
-      await tester.pumpAndSettle();
+        final viewer = await _openPhoto(tester);
+        api.setUserData('video', data);
+        // The returned browsing snapshot deliberately still contains old data.
+        // Playback must trigger a fresh user-data request.
+        _returnViewer(
+          tester,
+          viewer,
+          changedIds: {'video'},
+          currentItemId: 'video',
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byType(PhotoViewerScreen), findsNothing);
-      expect(api.userDataRequests, [
-        <String>{'video'},
-      ]);
-      expect(api.directoryStarts, [0]);
-      final after = tester.widget<LibraryDirectoryEntryCard>(
-        find.byKey(const ValueKey('library-group-video')),
-      );
-      expect(after.item.userData.isPlayed, isTrue);
-      expect(after.item.userData.playCount, 1);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('library-group-video')),
-          matching: find.text('已观看'),
-        ),
-        findsOneWidget,
-      );
-      expect(_debugState(tester).debugLoadedItemIds, [
-        'folder',
-        'photo',
-        'video',
-      ]);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    },
-  );
+        expect(find.byType(PhotoViewerScreen), findsNothing);
+        expect(api.userDataRequests, [
+          <String>{'video'},
+        ]);
+        expect(api.directoryStarts, [0]);
+        final after = tester.widget<LibraryDirectoryEntryCard>(
+          find.byKey(const ValueKey('library-group-video')),
+        );
+        expect(after.item.userData.isPlayed, data.isPlayed);
+        expect(after.item.userData.playCount, data.playCount);
+        expect(after.item.userData.playedPercentage, data.playedPercentage);
+        expect(
+          find.text(data.isPlayed ? '已看 1/2 · 50%' : '已看 0/2 · 0%'),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('library-group-video')),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+        );
+        expect(_debugState(tester).debugLoadedItemIds, [
+          'folder',
+          'photo',
+          'video',
+        ]);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+  }
 }
 
 Future<void> _pumpDirectory(

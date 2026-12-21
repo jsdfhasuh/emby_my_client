@@ -16,7 +16,7 @@ void main() {
         LibraryEntryAction.openDirectory,
       );
     }
-    for (final type in ['Movie', 'Series', 'Episode', 'Video']) {
+    for (final type in ['Movie', 'Series', 'Episode']) {
       expect(
         resolveLibraryEntryAction(
           LibraryContentProfile.mixed,
@@ -34,6 +34,48 @@ void main() {
       ),
       LibraryEntryAction.openPhoto,
     );
+  });
+
+  test('folder taps and swipes use the same photo and video sequence', () {
+    for (final profile in [
+      LibraryContentProfile.homeVideosAndPhotos,
+      LibraryContentProfile.photos,
+      LibraryContentProfile.mixed,
+      LibraryContentProfile.unknown,
+    ]) {
+      const scope = LibraryBrowseScope.directory;
+      final mode = libraryViewerMode(profile, scope);
+      for (final type in [
+        'Photo',
+        'Video',
+        'Movie',
+        'Episode',
+        'Series',
+        'Folder',
+        'PhotoAlbum',
+      ]) {
+        final item = _item(type);
+        final opensViewer =
+            resolveLibraryEntryAction(profile, scope, item) ==
+            LibraryEntryAction.openPhoto;
+        expect(opensViewer, mode.accepts(item));
+        expect(
+          opensViewer,
+          type == 'Photo' ||
+              type == 'Video' ||
+              (profile == LibraryContentProfile.homeVideosAndPhotos &&
+                  (type == 'Movie' || type == 'Episode')),
+        );
+      }
+      expect(
+        resolveLibraryEntryAction(
+          profile,
+          LibraryBrowseScope.media,
+          _item('Video'),
+        ),
+        LibraryEntryAction.openDetail,
+      );
+    }
   });
 
   test('media scopes open folders as directories and media as details', () {

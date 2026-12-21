@@ -8,10 +8,12 @@ class LibraryWatchStatusOverlay extends StatelessWidget {
     super.key,
     required this.status,
     required this.isFavorite,
+    this.showBadge = true,
   });
 
   final LibraryWatchStatus? status;
   final bool isFavorite;
+  final bool showBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +38,7 @@ class LibraryWatchStatusOverlay extends StatelessWidget {
                   ),
                 ),
               ),
-            if (currentStatus != null)
+            if (showBadge && currentStatus != null)
               Positioned(
                 top: 8,
                 left: isFavorite ? 42 : 8,

@@ -312,8 +312,7 @@ class _HomeScreenState extends State<HomeScreen> {
             sortPreferenceStore: widget.sortPreferenceStore,
             libraryScanService: widget.libraryScanService,
             navigationActions: widget.navigationActions,
-            initialState: preference.browseState,
-            initialDensity: preference.density,
+            initialPreference: preference,
           ),
         ),
       );

@@ -35,6 +35,8 @@ void main() {
         find.byKey(const Key('inline-video-inactive-video-1')),
         findsOneWidget,
       );
+      await tester.tap(find.byTooltip('播放'));
+      expect(playCalls, 1);
 
       state = const InlinePlaybackState(
         itemId: 'video-1',
@@ -65,7 +67,7 @@ void main() {
       await tester.tap(
         find.byKey(const Key('inline-video-center-play-video-1')),
       );
-      expect(playCalls, 1);
+      expect(playCalls, 2);
 
       state = const InlinePlaybackState(
         itemId: 'video-1',
@@ -76,6 +78,7 @@ void main() {
       );
       await pump();
       expect(find.byTooltip('重新播放'), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
 
       state = const InlinePlaybackState(
         itemId: 'video-1',
@@ -119,8 +122,11 @@ void main() {
     );
 
     final slider = find.byKey(const Key('inline-video-slider-video-1'));
+    expect(find.text('25%'), findsOneWidget);
     final gesture = await tester.startGesture(tester.getCenter(slider));
     await gesture.moveBy(const Offset(80, 0));
+    await tester.pump();
+    expect(find.text('25%'), findsNothing);
     await gesture.up();
     await tester.pump();
 

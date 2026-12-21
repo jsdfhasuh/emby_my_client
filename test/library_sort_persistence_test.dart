@@ -15,6 +15,8 @@ import 'package:emby_my_client/ui/widgets/media_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'library_filter_test_helpers.dart';
+
 void main() {
   test('root state restores the stored sort before it is pushed', () async {
     final store = MemoryLibrarySortPreferenceStore();
@@ -260,6 +262,90 @@ void main() {
     }
   }
 
+  testWidgets(
+    'home video folders inherit filters and keep their own changes on reentry',
+    (tester) async {
+      final api = _SortApi(
+        library: EmbyItem.fromJson({
+          'Id': _library.id,
+          'Name': _library.name,
+          'Type': 'CollectionFolder',
+          'CollectionType': 'homevideos',
+        }),
+        directoryItems: const [_folder, _movie],
+      );
+      final folder = find.byKey(ValueKey('library-group-${_folder.id}'));
+      final movie = find.byKey(ValueKey('library-group-${_movie.id}'));
+      Future<void> tapAndSettle(Finder entry) async {
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> openAndCheckFilters() async {
+        await openLibraryFilter(tester);
+        for (final key in [
+          'library-media-type-video',
+          'library-played-played',
+        ]) {
+          expect(
+            tester.widget<ChoiceChip>(find.byKey(ValueKey(key))).selected,
+            isTrue,
+          );
+        }
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LibraryScreen(
+            api: api,
+            categorySettings: _allCategories,
+            sortPreferenceStore: MemoryLibrarySortPreferenceStore(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapAndSettle(find.text(_library.name));
+      await tapAndSettle(
+        find.byKey(const ValueKey('library-section-directories')),
+      );
+      await _selectSort(tester, 'dateAdded');
+      await openLibraryFilter(tester);
+      await selectLibraryMediaType(tester, 'video');
+      await selectLibraryPlayedFilter(tester, 'played');
+      await applyLibraryFilter(tester);
+      await tester.pumpAndSettle();
+
+      await tapAndSettle(folder);
+      expect(api.directoryCalls.last.sortBy, LibrarySortBy.dateAdded);
+      expect(movie, findsNothing);
+      await openAndCheckFilters();
+      await tester.tap(find.byKey(const ValueKey('library-filter-reset')));
+      await tester.pump();
+      await applyLibraryFilter(tester);
+      await tester.pumpAndSettle();
+      await _selectSort(tester, 'name');
+      expect(movie, findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(movie, findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      api.directoryCalls.clear();
+      await tapAndSettle(find.text(_library.name));
+      expect(api.directoryCalls.single.sortBy, LibrarySortBy.dateAdded);
+      expect(movie, findsNothing);
+      await openAndCheckFilters();
+      await tapAndSettle(find.byKey(const ValueKey('library-filter-cancel')));
+      await tapAndSettle(folder);
+      expect(api.directoryCalls, hasLength(2));
+      expect(api.directoryCalls.last.sortBy, LibrarySortBy.name);
+      expect(movie, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await api.dispose();
+    },
+  );
+
   for (final scope in [LibraryBrowseScope.genres, LibraryBrowseScope.tags]) {
     testWidgets(
       '${scope.name} remembers its tab without losing media sorting',
@@ -471,7 +557,7 @@ void main() {
     },
   );
 
-  testWidgets('unknown-root directories do not persist sorting or view', (
+  testWidgets('unknown-root directories leave library preferences intact', (
     tester,
   ) async {
     final store = MemoryLibrarySortPreferenceStore();
@@ -499,6 +585,40 @@ void main() {
     expect(_activeDensity(tester), LibraryViewDensity.details);
     expect(await store.load(_scope, _folder.id), isNull);
     expect(await store.load(_scope, _library.id), isNull);
+  });
+
+  testWidgets('a photo folder ignores video-only filters saved from search', (
+    tester,
+  ) async {
+    final store = MemoryLibrarySortPreferenceStore();
+    final api = _SortApi();
+    addTearDown(api.dispose);
+    await store.save(
+      _scope,
+      'directory:${_folder.id}',
+      const LibrarySortPreference(
+        scope: LibraryBrowseScope.directory,
+        sortBy: LibrarySortBy.dateAdded,
+        sortOrder: LibrarySortOrder.descending,
+        directoryMediaType: LibraryMediaType.video,
+        directoryPlayedFilter: LibraryPlayedFilter.inProgress,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LibraryBrowseScreen.directory(
+          api: api,
+          view: _folder,
+          profile: LibraryContentProfile.photos,
+          sortPreferenceStore: store,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(api.directoryCalls.single.sortBy, LibrarySortBy.dateAdded);
+    expect(find.textContaining('观看中'), findsNothing);
+    expect(find.byKey(ValueKey('library-group-${_movie.id}')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('category index hides density while the facet shares it', (

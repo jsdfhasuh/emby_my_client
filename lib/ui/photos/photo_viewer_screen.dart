@@ -340,16 +340,13 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   Future<void> _syncCurrentPlayback() {
     if (_closing ||
         !_initialized ||
-        widget.source.mode != MediaViewerMode.homeMedia) {
+        widget.source.mode == MediaViewerMode.photosOnly) {
       return Future<void>.value();
     }
     if (_controller.mediaItems.isEmpty) return Future<void>.value();
     final item = _controller.mediaItems[_controller.currentIndex];
     if (item.isPlayable && !_isServerPlaybackBlocked && !_openingLocalVideo) {
-      final coordinator = _ensureInlineCoordinator();
-      return coordinator.activate(item).then((_) {
-        if (_inlineMuted) return coordinator.setMuted(true);
-      });
+      return _ensureInlineCoordinator().activate(item);
     }
     return _inlineCoordinator?.deactivate() ?? Future<void>.value();
   }
@@ -460,6 +457,18 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
           await inline?.deactivate();
         },
       );
+      if (_openingLocalVideo && mounted && !_closing) {
+        _controller.requireUserDataRefresh(item.id);
+        inline?.refreshResumeOnNextPlay(item.id, () async {
+          final data = (await widget.api.getUserDataForItems([
+            item.id,
+          ]))[item.id];
+          if (data == null) throw const EmbyApiException('无法获取最新播放进度');
+          return data.isPlayed
+              ? Duration.zero
+              : item.copyWith(userData: data).resumePosition;
+        });
+      }
     } on EmbyApiException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -473,7 +482,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
         unawaited(
           SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
         );
-        await _syncCurrentPlayback();
+        // Returning from the player should not immediately replay the video.
+        if (_controller.currentItemId != item.id) await _syncCurrentPlayback();
       }
     }
   }
@@ -672,6 +682,10 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
 
   void _playInline() {
     if (_closing || _isServerPlaybackBlocked || _openingLocalVideo) return;
+    if (_inlineCoordinator?.state.phase == InlinePlaybackPhase.inactive) {
+      unawaited(_syncCurrentPlayback());
+      return;
+    }
     unawaited(_inlineCoordinator?.play() ?? Future<void>.value());
   }
 

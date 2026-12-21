@@ -262,7 +262,11 @@ void main() {
           .position
           .pixels;
 
-      await tester.tap(find.byKey(const ValueKey('library-group-item-70')));
+      await tester.longPress(
+        find.byKey(const ValueKey('library-group-item-70')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看详情'));
       await tester.pumpAndSettle();
       expect(find.byType(ItemDetailScreen), findsOneWidget);
 
