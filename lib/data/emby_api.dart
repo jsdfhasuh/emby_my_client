@@ -746,27 +746,60 @@ class EmbyApi {
     return _parseLibraryPage(response.data);
   }
 
+  /// Only used for visible folders without a server-provided watch summary.
+  /// A second one-row probe distinguishes an empty folder from a completed one.
+  Future<int?> getFolderUnplayedCount(String folderId) async {
+    Future<EmbyItemPage> probe({required bool unplayed}) async {
+      final response = await _request(
+        () => _dio.get<dynamic>(
+          '/Users/${session.userId}/Items',
+          queryParameters: {
+            'ParentId': folderId,
+            'Recursive': true,
+            'IncludeItemTypes': 'Movie,Episode,Video,Photo',
+            if (unplayed) 'Filters': 'IsUnplayed',
+            'Limit': 1,
+            'EnableImages': false,
+            'EnableUserData': false,
+            'EnableTotalRecordCount': true,
+          },
+        ),
+      );
+      return _parseLibraryPage(response.data);
+    }
+
+    final pending = await probe(unplayed: true);
+    final count = pending.totalRecordCount;
+    if (count == null || count < 0) return null;
+    if (count > 0) return count;
+    final any = await probe(unplayed: false);
+    return any.rawItemCount > 0 ? 0 : null;
+  }
+
   Future<EmbyItemPage> getLibraryFolders({
     required String parentId,
     int startIndex = 0,
     int limit = 60,
   }) async {
-    final items = await _getItemPage(
-      '/Users/${session.userId}/Items',
-      query: {
-        'ParentId': parentId,
-        'StartIndex': startIndex,
-        'Limit': limit,
-        'Recursive': false,
-        'IncludeItemTypes': 'Folder',
-        'SortBy': 'SortName',
-        'SortOrder': 'Ascending',
-        'Fields': _listItemFields,
-        'EnableUserData': true,
-        'EnableImages': true,
-      },
+    final response = await _request(
+      () => _browseGet(
+        '/Users/${session.userId}/Items',
+        queryParameters: {
+          'ParentId': parentId,
+          'StartIndex': startIndex,
+          'Limit': limit,
+          'Recursive': false,
+          'IncludeItemTypes': 'Folder,CollectionFolder,PhotoAlbum',
+          'SortBy': 'SortName',
+          'SortOrder': 'Ascending',
+          'Fields': 'Path',
+          'EnableUserData': false,
+          'EnableImages': false,
+          'EnableTotalRecordCount': true,
+        },
+      ),
     );
-    return EmbyItemPage(items: items);
+    return _parseLibraryPage(response.data);
   }
 
   Future<EmbyItemPage> getLibraryGenres({

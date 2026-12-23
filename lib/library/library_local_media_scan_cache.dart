@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/emby_models.dart';
 import 'library_alphabet_filter.dart';
 import 'library_browse_state.dart';
+import 'library_path_filter.dart';
 
 enum LibraryLocalMediaKind { strm, regular, unknown }
 
@@ -31,6 +32,7 @@ class LibraryScanKey {
     required this.sortBy,
     required this.sortOrder,
     required this.alphabetFilter,
+    this.pathFilter = const LibraryPathFilter.none(),
   });
 
   factory LibraryScanKey.fromBrowseState({
@@ -47,6 +49,7 @@ class LibraryScanKey {
     sortBy: state.sortBy,
     sortOrder: state.sortOrder,
     alphabetFilter: state.alphabetFilter,
+    pathFilter: state.pathFilter,
   );
 
   final String scopeNamespace;
@@ -58,6 +61,7 @@ class LibraryScanKey {
   final LibrarySortBy sortBy;
   final LibrarySortOrder sortOrder;
   final LibraryAlphabetFilter alphabetFilter;
+  final LibraryPathFilter pathFilter;
 
   @override
   bool operator ==(Object other) =>
@@ -71,7 +75,8 @@ class LibraryScanKey {
           facet == other.facet &&
           sortBy == other.sortBy &&
           sortOrder == other.sortOrder &&
-          alphabetFilter == other.alphabetFilter;
+          alphabetFilter == other.alphabetFilter &&
+          pathFilter == other.pathFilter;
 
   @override
   int get hashCode => Object.hash(
@@ -84,6 +89,7 @@ class LibraryScanKey {
     sortBy,
     sortOrder,
     alphabetFilter,
+    pathFilter,
   );
 }
 

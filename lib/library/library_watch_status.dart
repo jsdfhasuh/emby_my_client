@@ -2,46 +2,48 @@ import '../models/emby_models.dart';
 
 enum LibraryWatchState { unwatched, inProgress, watched }
 
-/// Count files in the current result only. Folder and series counts can
-/// include descendants, so they must never enter this denominator.
-String? directoryWatchSummary(
-  Iterable<EmbyItem> items, {
-  required bool partial,
-  required bool filtered,
-}) {
-  var watched = 0;
-  var total = 0;
-  for (final item in items) {
-    final status = LibraryWatchStatus.forItem(item);
-    if (status == null) continue;
-    total++;
-    if (status.state == LibraryWatchState.watched) watched++;
-  }
-  if (total == 0) return null;
-  final range = partial
-      ? '已加载文件'
-      : filtered
-      ? '筛选结果'
-      : '';
-  final prefix = range.isEmpty ? '' : '$range · ';
-  final percent = watched * 100 ~/ total;
-  return '$prefix已看 $watched/$total · $percent%';
-}
-
-/// The visible state of a single photo or playable video.
-///
-/// A position or percentage means watching has started, but only the server's
-/// Played flag marks a video as watched. Containers have no leaf viewing state.
+/// File progress and folder completion use different server data.
 class LibraryWatchStatus {
   const LibraryWatchStatus._({
     required this.state,
     required this.isPhoto,
     this.progress,
+    this.remaining,
   });
 
   final LibraryWatchState state;
   final bool isPhoto;
   final double? progress;
+  final int? remaining;
+
+  static bool isDirectory(EmbyItem item) =>
+      item.type == 'Folder' || item.type == 'CollectionFolder';
+
+  static LibraryWatchStatus? forDirectory(EmbyItem item, {int? remaining}) {
+    final data = item.userData;
+    // A missing count is also parsed as zero. Require an explicit completion
+    // flag or a verified zero for a nonempty directory before showing a tick.
+    remaining ??= data.unplayedItemCount > 0
+        ? data.unplayedItemCount
+        : data.isPlayed
+        ? 0
+        : null;
+    if (remaining == null) return null;
+    final percentage = data.playedPercentage;
+    final progress = remaining > 0 && percentage > 0 && percentage < 100
+        ? percentage / 100
+        : null;
+    return LibraryWatchStatus._(
+      state: remaining == 0
+          ? LibraryWatchState.watched
+          : progress == null
+          ? LibraryWatchState.unwatched
+          : LibraryWatchState.inProgress,
+      isPhoto: false,
+      remaining: remaining,
+      progress: progress,
+    );
+  }
 
   static LibraryWatchStatus? forItem(EmbyItem item) {
     if (item.isLibraryContainer || item.isSeries || item.type == 'Season') {
@@ -84,10 +86,14 @@ class LibraryWatchStatus {
     );
   }
 
-  String get label => switch (state) {
-    LibraryWatchState.unwatched => isPhoto ? '未查看' : '未观看',
-    LibraryWatchState.watched => isPhoto ? '已查看' : '已观看',
-    LibraryWatchState.inProgress =>
-      progress == null ? '观看中' : '观看中 ${(progress! * 100).round()}%',
+  String get label => switch (remaining) {
+    0 => '已看完',
+    final count? => '$count 项未看完',
+    null => switch (state) {
+      LibraryWatchState.unwatched => isPhoto ? '未查看' : '未观看',
+      LibraryWatchState.watched => isPhoto ? '已查看' : '已观看',
+      LibraryWatchState.inProgress =>
+        progress == null ? '观看中' : '观看中 ${(progress! * 100).round()}%',
+    },
   };
 }

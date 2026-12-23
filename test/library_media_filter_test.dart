@@ -166,12 +166,27 @@ void main() {
       find.byKey(const ValueKey('library-group-directory-media')),
       findsOneWidget,
     );
-    expect(requests.last.queryParameters['Recursive'], isFalse);
+    final directory = requests.singleWhere(
+      (request) => request.queryParameters['Recursive'] == false,
+    );
     expect(
-      requests.last.queryParameters['IncludeItemTypes'],
+      directory.queryParameters['IncludeItemTypes'],
       'Folder,CollectionFolder,PhotoAlbum,Movie,Series,Episode,Video,Photo',
     );
-    expect(requests.last.queryParameters, isNot(contains('Filters')));
+    expect(directory.queryParameters, isNot(contains('Filters')));
+    final count = requests.singleWhere(
+      (request) => request.queryParameters['ParentId'] == 'folder-1',
+    );
+    expect(count.queryParameters['Recursive'], isTrue);
+    expect(count.queryParameters['Limit'], 1);
+    expect(count.queryParameters['Filters'], 'IsUnplayed');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('library-group-folder-1')),
+        matching: find.text('3 项未看完'),
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(const ValueKey('library-section-genres')));
     await tester.pumpAndSettle();
@@ -345,6 +360,21 @@ EmbyApi _sectionApi(List<RequestOptions> requests) {
         onRequest: (options, handler) {
           requests.add(options);
           final query = options.queryParameters;
+          if (query['ParentId'] == 'folder-1') {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'Items': [
+                    {'Id': 'child', 'Type': 'Video'},
+                  ],
+                  'TotalRecordCount': 3,
+                },
+              ),
+            );
+            return;
+          }
           final items = switch (options.path) {
             '/Genres' => [
               {'Id': 'genre-1', 'Name': '动作', 'Type': 'Genre'},

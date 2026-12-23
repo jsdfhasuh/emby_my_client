@@ -14,6 +14,7 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
     required this.onTap,
     this.onLongPress,
     this.confirmedPartCount,
+    this.folderRemaining,
   });
 
   final EmbyItem item;
@@ -21,6 +22,7 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final int? confirmedPartCount;
+  final int? folderRemaining;
 
   IconData get icon => switch (item.type) {
     'Folder' || 'CollectionFolder' => Icons.folder_outlined,
@@ -49,7 +51,9 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final request = imageRequest;
-    final status = LibraryWatchStatus.forItem(item);
+    final status = LibraryWatchStatus.isDirectory(item)
+        ? LibraryWatchStatus.forDirectory(item, remaining: folderRemaining)
+        : LibraryWatchStatus.forItem(item);
     final action = item.isFolder
         ? '打开目录'
         : item.isPhoto

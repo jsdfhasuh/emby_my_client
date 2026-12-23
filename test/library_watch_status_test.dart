@@ -3,33 +3,23 @@ import 'package:emby_my_client/models/emby_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test(
-    'directory completion counts only displayed files and labels its scope',
-    () {
-      final items = [
-        _item(type: 'PhotoAlbum', data: const EmbyUserData(isPlayed: true)),
-        _item(type: 'Folder'),
-        _item(type: 'Photo', data: const EmbyUserData(isPlayed: true)),
-        _item(data: const EmbyUserData(playedPercentage: 45)),
-      ];
-      expect(
-        directoryWatchSummary(items.take(2), partial: false, filtered: false),
-        isNull,
-      );
-      expect(
-        directoryWatchSummary(items, partial: false, filtered: false),
-        '已看 1/2 · 50%',
-      );
-      expect(
-        directoryWatchSummary(items, partial: true, filtered: false),
-        '已加载文件 · 已看 1/2 · 50%',
-      );
-      expect(
-        directoryWatchSummary(items, partial: false, filtered: true),
-        '筛选结果 · 已看 1/2 · 50%',
-      );
-    },
-  );
+  test('directory completion requires a count or explicit completion', () {
+    final folder = _item(type: 'Folder');
+    expect(LibraryWatchStatus.forDirectory(folder), isNull);
+    expect(LibraryWatchStatus.forDirectory(folder, remaining: 0)?.label, '已看完');
+    expect(
+      LibraryWatchStatus.forDirectory(folder, remaining: 4)?.label,
+      '4 项未看完',
+    );
+    final partial = LibraryWatchStatus.forDirectory(
+      _item(
+        type: 'CollectionFolder',
+        data: const EmbyUserData(unplayedItemCount: 7, playedPercentage: 30),
+      ),
+    )!;
+    expect(partial.label, '7 项未看完');
+    expect(partial.progress, 0.3);
+  });
 
   test('containers never inherit a leaf watch badge from user data', () {
     for (final type in [

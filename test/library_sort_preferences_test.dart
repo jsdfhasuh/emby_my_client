@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:emby_my_client/core/server_scope.dart';
 import 'package:emby_my_client/library/library_browse_state.dart';
+import 'package:emby_my_client/library/library_path_filter.dart';
 import 'package:emby_my_client/settings/library_sort_preferences.dart';
 
 import 'shared_preferences_async_test_backend.dart';
@@ -129,6 +130,39 @@ void main() {
           sortOrder: LibrarySortOrder.descending,
         ),
       );
+    },
+  );
+
+  test(
+    'media paths survive tab and density changes and are scoped by library and user',
+    () async {
+      final store = SharedPreferencesLibrarySortPreferenceStore(
+        preferences: backend.preferences,
+      );
+      final filter = LibraryPathFilter([
+        '/film/短片',
+        '/film/档案',
+      ], mode: LibraryPathMode.include);
+      await store.updateSort(
+        _firstScope,
+        _libraryA,
+        LibrarySortPreference(
+          scope: LibraryBrowseScope.directory,
+          sortBy: LibrarySortBy.name,
+          sortOrder: LibrarySortOrder.ascending,
+          mediaPathFilter: filter,
+        ),
+      );
+      await store.updateDensity(
+        _firstScope,
+        _libraryA,
+        LibraryViewDensity.details,
+      );
+      final restored = await store.load(_firstScope, _libraryA);
+      expect(restored!.mediaPathFilter, filter);
+      expect(restored.browseState.pathFilter.isActive, isFalse);
+      expect(await store.load(_firstScope, _libraryB), isNull);
+      expect(await store.load(_secondUserScope, _libraryA), isNull);
     },
   );
 

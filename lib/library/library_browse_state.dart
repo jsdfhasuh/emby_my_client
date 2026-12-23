@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'library_alphabet_filter.dart';
+import 'library_path_filter.dart';
 
 enum LibraryBrowseScope { media, directory, genres, tags, favorites, facet }
 
@@ -108,6 +109,7 @@ class LibraryBrowseState {
     this.mediaType = LibraryMediaType.all,
     this.playedFilter = LibraryPlayedFilter.all,
     this.localFilter = LibraryLocalMediaFilter.all,
+    this.pathFilter = const LibraryPathFilter.none(),
     this.sortBy = LibrarySortBy.name,
     this.sortOrder = LibrarySortOrder.ascending,
     this.alphabetFilter = const AllItems(),
@@ -116,6 +118,7 @@ class LibraryBrowseState {
 
   const LibraryBrowseState.favorites()
     : scope = LibraryBrowseScope.favorites,
+      pathFilter = const LibraryPathFilter.none(),
       mediaType = LibraryMediaType.all,
       playedFilter = LibraryPlayedFilter.all,
       localFilter = LibraryLocalMediaFilter.all,
@@ -130,23 +133,27 @@ class LibraryBrowseState {
     this.sortBy = LibrarySortBy.name,
     this.sortOrder = LibrarySortOrder.ascending,
   }) : scope = LibraryBrowseScope.directory,
+       pathFilter = const LibraryPathFilter.none(),
        localFilter = LibraryLocalMediaFilter.all,
        alphabetFilter = const AllItems(),
        facet = null;
 
-  const LibraryBrowseState.facet(LibraryFacet this.facet)
-    : scope = LibraryBrowseScope.facet,
-      mediaType = LibraryMediaType.all,
-      playedFilter = LibraryPlayedFilter.all,
-      localFilter = LibraryLocalMediaFilter.all,
-      sortBy = LibrarySortBy.name,
-      sortOrder = LibrarySortOrder.ascending,
-      alphabetFilter = const AllItems();
+  const LibraryBrowseState.facet(
+    LibraryFacet this.facet, {
+    this.pathFilter = const LibraryPathFilter.none(),
+  }) : scope = LibraryBrowseScope.facet,
+       mediaType = LibraryMediaType.all,
+       playedFilter = LibraryPlayedFilter.all,
+       localFilter = LibraryLocalMediaFilter.all,
+       sortBy = LibrarySortBy.name,
+       sortOrder = LibrarySortOrder.ascending,
+       alphabetFilter = const AllItems();
 
   final LibraryBrowseScope scope;
   final LibraryMediaType mediaType;
   final LibraryPlayedFilter playedFilter;
   final LibraryLocalMediaFilter localFilter;
+  final LibraryPathFilter pathFilter;
   final LibrarySortBy sortBy;
   final LibrarySortOrder sortOrder;
   final LibraryAlphabetFilter alphabetFilter;
@@ -160,6 +167,7 @@ class LibraryBrowseState {
   int get activeFilterCount =>
       (playedFilter == LibraryPlayedFilter.all ? 0 : 1) +
       (localFilter == LibraryLocalMediaFilter.all ? 0 : 1) +
+      (pathFilter.isActive ? 1 : 0) +
       (alphabetFilter.isAll ? 0 : 1);
 
   LibraryBrowseState copyWith({
@@ -167,6 +175,7 @@ class LibraryBrowseState {
     LibraryMediaType? mediaType,
     LibraryPlayedFilter? playedFilter,
     LibraryLocalMediaFilter? localFilter,
+    LibraryPathFilter? pathFilter,
     LibrarySortBy? sortBy,
     LibrarySortOrder? sortOrder,
     LibraryAlphabetFilter? alphabetFilter,
@@ -177,6 +186,7 @@ class LibraryBrowseState {
     mediaType: mediaType ?? this.mediaType,
     playedFilter: playedFilter ?? this.playedFilter,
     localFilter: localFilter ?? this.localFilter,
+    pathFilter: pathFilter ?? this.pathFilter,
     sortBy: sortBy ?? this.sortBy,
     sortOrder: sortOrder ?? this.sortOrder,
     alphabetFilter: alphabetFilter ?? this.alphabetFilter,
@@ -191,6 +201,7 @@ class LibraryBrowseState {
           mediaType == other.mediaType &&
           playedFilter == other.playedFilter &&
           localFilter == other.localFilter &&
+          pathFilter == other.pathFilter &&
           sortBy == other.sortBy &&
           sortOrder == other.sortOrder &&
           alphabetFilter == other.alphabetFilter &&
@@ -202,6 +213,7 @@ class LibraryBrowseState {
     mediaType,
     playedFilter,
     localFilter,
+    pathFilter,
     sortBy,
     sortOrder,
     alphabetFilter,
@@ -311,6 +323,7 @@ class LibraryFilterDraft {
     this.mediaType = LibraryMediaType.all,
     this.localFilter = LibraryLocalMediaFilter.all,
     this.playedFilter = LibraryPlayedFilter.all,
+    this.pathFilter = const LibraryPathFilter.none(),
   });
 
   factory LibraryFilterDraft.fromState(LibraryBrowseState state) =>
@@ -318,37 +331,34 @@ class LibraryFilterDraft {
         mediaType: state.mediaType,
         localFilter: state.localFilter,
         playedFilter: state.playedFilter,
+        pathFilter: state.pathFilter,
       );
 
   final LibraryMediaType mediaType;
   final LibraryLocalMediaFilter localFilter;
   final LibraryPlayedFilter playedFilter;
+  final LibraryPathFilter pathFilter;
 
   LibraryFilterDraft copyWith({
     LibraryMediaType? mediaType,
     LibraryLocalMediaFilter? localFilter,
     LibraryPlayedFilter? playedFilter,
+    LibraryPathFilter? pathFilter,
   }) {
-    final next = LibraryFilterDraft(
-      mediaType: mediaType ?? this.mediaType,
-      localFilter: localFilter ?? this.localFilter,
-      playedFilter: playedFilter ?? this.playedFilter,
+    final type = mediaType ?? this.mediaType;
+    final played = playedFilter ?? this.playedFilter;
+    return LibraryFilterDraft(
+      mediaType: type,
+      localFilter: type.supportsLocalSourceFilter
+          ? localFilter ?? this.localFilter
+          : LibraryLocalMediaFilter.all,
+      playedFilter:
+          type == LibraryMediaType.photo &&
+              played == LibraryPlayedFilter.inProgress
+          ? LibraryPlayedFilter.all
+          : played,
+      pathFilter: pathFilter ?? this.pathFilter,
     );
-    if (next.mediaType == LibraryMediaType.photo) {
-      return LibraryFilterDraft(
-        mediaType: LibraryMediaType.photo,
-        playedFilter: next.playedFilter == LibraryPlayedFilter.inProgress
-            ? LibraryPlayedFilter.all
-            : next.playedFilter,
-      );
-    }
-    return next.mediaType.supportsLocalSourceFilter
-        ? next
-        : LibraryFilterDraft(
-            mediaType: next.mediaType,
-            localFilter: LibraryLocalMediaFilter.all,
-            playedFilter: next.playedFilter,
-          );
   }
 
   LibraryFilterDraft reset() => const LibraryFilterDraft();
@@ -359,10 +369,12 @@ class LibraryFilterDraft {
       other is LibraryFilterDraft &&
           mediaType == other.mediaType &&
           localFilter == other.localFilter &&
+          pathFilter == other.pathFilter &&
           playedFilter == other.playedFilter;
 
   @override
-  int get hashCode => Object.hash(mediaType, localFilter, playedFilter);
+  int get hashCode =>
+      Object.hash(mediaType, localFilter, playedFilter, pathFilter);
 }
 
 final class LibraryFiltersApplied extends LibraryBrowseEvent {
@@ -453,6 +465,7 @@ LibraryBrowseState reduceLibraryBrowseState(
               mediaType: draft.mediaType,
               localFilter: draft.localFilter,
               playedFilter: draft.playedFilter,
+              pathFilter: draft.pathFilter,
             )
           : current,
     LibrarySortChanged(:final sortBy, :final sortOrder) =>

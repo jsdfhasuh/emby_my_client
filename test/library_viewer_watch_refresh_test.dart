@@ -168,8 +168,8 @@ void main() {
         expect(after.item.userData.playCount, data.playCount);
         expect(after.item.userData.playedPercentage, data.playedPercentage);
         expect(
-          find.text(data.isPlayed ? '已看 1/2 · 50%' : '已看 0/2 · 0%'),
-          findsOneWidget,
+          find.byKey(const ValueKey('library-directory-watch-summary')),
+          findsNothing,
         );
         expect(
           find.descendant(

@@ -133,10 +133,35 @@ void main() {
     });
   }
 
-  testWidgets('directory containers have no leaf watch status or progress', (
+  testWidgets('folder cards show their own remaining count or completion', (
     tester,
   ) async {
-    for (final type in ['Folder', 'PhotoAlbum', 'Series']) {
+    for (final (data, label) in const [
+      (EmbyUserData(unplayedItemCount: 3, playedPercentage: 25), '3 项未看完'),
+      (EmbyUserData(isPlayed: true), '已看完'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LibraryDirectoryEntryCard(
+            item: _item('Folder', userData: data),
+            imageRequest: null,
+            onTap: () {},
+          ),
+        ),
+      );
+      expect(find.text(label), findsOneWidget);
+      expect(find.bySemanticsLabel('打开目录：Folder，$label'), findsOneWidget);
+      expect(
+        find.byType(LinearProgressIndicator),
+        data.isPlayed ? findsNothing : findsOneWidget,
+      );
+    }
+  });
+
+  testWidgets('albums and series do not inherit leaf status or progress', (
+    tester,
+  ) async {
+    for (final type in ['PhotoAlbum', 'Series']) {
       await tester.pumpWidget(
         MaterialApp(
           home: Center(

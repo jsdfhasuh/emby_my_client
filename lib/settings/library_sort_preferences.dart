@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/server_scope.dart';
 import '../library/library_browse_state.dart';
+import '../library/library_path_filter.dart';
 
 const defaultLibrarySortPreference = LibrarySortPreference(
   sortBy: LibrarySortBy.name,
@@ -21,6 +22,7 @@ class LibrarySortPreference {
     this.density = LibraryViewDensity.auto,
     this.directoryMediaType = LibraryMediaType.all,
     this.directoryPlayedFilter = LibraryPlayedFilter.all,
+    this.mediaPathFilter = const LibraryPathFilter.none(),
   });
 
   final LibrarySortBy sortBy;
@@ -29,11 +31,15 @@ class LibrarySortPreference {
   final LibraryViewDensity density;
   final LibraryMediaType directoryMediaType;
   final LibraryPlayedFilter directoryPlayedFilter;
+  final LibraryPathFilter mediaPathFilter;
 
   bool get isDefault => this == defaultLibrarySortPreference;
 
   LibraryBrowseState get browseState => LibraryBrowseState(
     scope: scope,
+    pathFilter: scope.supportsMediaFilters
+        ? mediaPathFilter
+        : const LibraryPathFilter.none(),
     sortBy: sortBy,
     sortOrder: sortOrder,
     mediaType: scope == LibraryBrowseScope.directory
@@ -52,9 +58,10 @@ class LibrarySortPreference {
         density: density ?? this.density,
         directoryMediaType: directoryMediaType,
         directoryPlayedFilter: directoryPlayedFilter,
+        mediaPathFilter: mediaPathFilter,
       );
 
-  Map<String, String> toJson() => {
+  Map<String, Object> toJson() => {
     'sortBy': sortBy.name,
     'sortOrder': sortOrder.name,
     'scope': scope.name,
@@ -63,6 +70,10 @@ class LibrarySortPreference {
       'directoryMediaType': directoryMediaType.name,
     if (directoryPlayedFilter != LibraryPlayedFilter.all)
       'directoryPlayedFilter': directoryPlayedFilter.name,
+    if (mediaPathFilter.isActive) ...{
+      'mediaPaths': mediaPathFilter.paths.toList(),
+      'mediaPathMode': mediaPathFilter.mode.name,
+    },
   };
 
   static LibrarySortPreference? fromJson(Object? value) {
@@ -79,6 +90,14 @@ class LibrarySortPreference {
       sortBy: sortBy,
       sortOrder: sortOrder,
       scope: scope ?? LibraryBrowseScope.media,
+      mediaPathFilter: LibraryPathFilter(
+        value['mediaPaths'] is List
+            ? (value['mediaPaths'] as List).whereType<String>()
+            : const [],
+        mode: value['mediaPathMode'] == LibraryPathMode.include.name
+            ? LibraryPathMode.include
+            : LibraryPathMode.exclude,
+      ),
       directoryMediaType:
           LibraryMediaType.values
               .where((type) => type.name == value['directoryMediaType'])
@@ -106,6 +125,7 @@ class LibrarySortPreference {
           scope == other.scope &&
           directoryMediaType == other.directoryMediaType &&
           directoryPlayedFilter == other.directoryPlayedFilter &&
+          mediaPathFilter == other.mediaPathFilter &&
           density == other.density;
 
   @override
@@ -116,6 +136,7 @@ class LibrarySortPreference {
     density,
     directoryMediaType,
     directoryPlayedFilter,
+    mediaPathFilter,
   );
 }
 

@@ -45,6 +45,7 @@ import 'widgets/offline_browse_banner.dart';
 import 'widgets/library_alphabet_navigation.dart';
 import 'widgets/library_directory_entry_card.dart';
 import 'widgets/library_mixed_entry_card.dart';
+import 'widgets/library_path_filter_sheet.dart';
 import 'widgets/library_photo_card.dart';
 import 'widgets/library_position_overlay.dart';
 import 'widgets/library_watch_status_badge.dart';
@@ -302,20 +303,24 @@ Future<EmbyItemPage> _loadLibraryMediaPage({
   required LibraryBrowseState state,
   required int startIndex,
   required int limit,
-}) => api.getLibraryMediaItems(
-  parentId: parentId,
-  profile: profile,
-  startIndex: startIndex,
-  limit: limit,
-  mediaType: state.mediaType,
-  playedFilter: state.playedFilter,
-  favorites: state.scope == LibraryBrowseScope.favorites,
-  sortBy: state.sortBy,
-  sortOrder: state.sortOrder,
-  alphabetFilter: state.alphabetFilter,
-  genreId: state.facet?.kind == LibraryFacetKind.genre ? state.facet!.id : null,
-  tagId: state.facet?.kind == LibraryFacetKind.tag ? state.facet!.id : null,
-);
+}) => api
+    .getLibraryMediaItems(
+      parentId: parentId,
+      profile: profile,
+      startIndex: startIndex,
+      limit: limit,
+      mediaType: state.mediaType,
+      playedFilter: state.playedFilter,
+      favorites: state.scope == LibraryBrowseScope.favorites,
+      sortBy: state.sortBy,
+      sortOrder: state.sortOrder,
+      alphabetFilter: state.alphabetFilter,
+      genreId: state.facet?.kind == LibraryFacetKind.genre
+          ? state.facet!.id
+          : null,
+      tagId: state.facet?.kind == LibraryFacetKind.tag ? state.facet!.id : null,
+    )
+    .then(state.pathFilter.apply);
 
 Future<EmbyItemPage> _loadLocalMediaScanPage({
   required EmbyApi api,
@@ -323,19 +328,23 @@ Future<EmbyItemPage> _loadLocalMediaScanPage({
   required LibraryBrowseState state,
   required int startIndex,
   required int limit,
-}) => api.getLocalMediaScanCandidates(
-  parentId: parentId,
-  startIndex: startIndex,
-  limit: limit,
-  mediaType: state.mediaType,
-  playedFilter: state.playedFilter,
-  favorites: state.scope == LibraryBrowseScope.favorites,
-  sortBy: state.sortBy,
-  sortOrder: state.sortOrder,
-  alphabetFilter: state.alphabetFilter,
-  genreId: state.facet?.kind == LibraryFacetKind.genre ? state.facet!.id : null,
-  tagId: state.facet?.kind == LibraryFacetKind.tag ? state.facet!.id : null,
-);
+}) => api
+    .getLocalMediaScanCandidates(
+      parentId: parentId,
+      startIndex: startIndex,
+      limit: limit,
+      mediaType: state.mediaType,
+      playedFilter: state.playedFilter,
+      favorites: state.scope == LibraryBrowseScope.favorites,
+      sortBy: state.sortBy,
+      sortOrder: state.sortOrder,
+      alphabetFilter: state.alphabetFilter,
+      genreId: state.facet?.kind == LibraryFacetKind.genre
+          ? state.facet!.id
+          : null,
+      tagId: state.facet?.kind == LibraryFacetKind.tag ? state.facet!.id : null,
+    )
+    .then(state.pathFilter.apply);
 
 Future<EmbyItemPage> _loadDirectoryPage({
   required EmbyApi api,
@@ -603,7 +612,6 @@ class _LibraryBrowseToolbar extends StatelessWidget {
   const _LibraryBrowseToolbar({
     required this.primaryResultLabel,
     required this.scanProgressLabel,
-    required this.watchSummary,
     required this.sortBy,
     required this.sortOrder,
     required this.showPlaybackActions,
@@ -626,7 +634,6 @@ class _LibraryBrowseToolbar extends StatelessWidget {
 
   final String primaryResultLabel;
   final String? scanProgressLabel;
-  final String? watchSummary;
   final LibrarySortBy sortBy;
   final LibrarySortOrder sortOrder;
   final bool showPlaybackActions;
@@ -700,11 +707,7 @@ class _LibraryBrowseToolbar extends StatelessWidget {
       key: const ValueKey('library-toolbar-summary-region'),
       constraints: BoxConstraints(
         minWidth: largeLayout ? 150 : 56,
-        maxWidth: largeLayout
-            ? 230
-            : watchSummary != null
-            ? 164
-            : 88,
+        maxWidth: largeLayout ? 230 : 88,
       ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -723,13 +726,6 @@ class _LibraryBrowseToolbar extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            if (watchSummary case final summary?)
-              Text(
-                summary,
-                key: const ValueKey('library-directory-watch-summary'),
-                maxLines: 1,
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
             if (scanProgressLabel case final progress?)
               Text(
                 progress,
@@ -1101,6 +1097,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   bool _resultTotalDirty = false;
   bool _reportedTotalBelowLoaded = false;
   int _generation = 0;
+  final _folderCounts = <String, Future<int?>>{};
+  final _countWorkers = List.filled(3, Future<void>.value());
+  int _nextCountWorker = 0;
   int _paginationRevision = 0;
   int _positionGeneration = 0;
   int _scrollSuppressionGeneration = 0;
@@ -1302,6 +1301,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
               widget.profile.kind == LibraryContentProfileKind.photos,
           directory: _state.scope == LibraryBrowseScope.directory,
         ),
+      if (_state.pathFilter.isActive) _state.pathFilter.summary,
     ];
     return labels.isEmpty ? '筛选' : '筛选 · ${labels.join(' · ')}';
   }
@@ -1349,28 +1349,16 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     };
   }
 
-  bool get _filtersDirectory =>
-      _state.scope == LibraryBrowseScope.directory &&
-      (_state.mediaType != LibraryMediaType.all ||
-          _state.playedFilter != LibraryPlayedFilter.all);
-
-  String? get _directoryWatchSummary {
-    if (_state.scope != LibraryBrowseScope.directory) return null;
-    final snapshot = _reloadDisplaySnapshot;
-    return directoryWatchSummary(
-      _displayItems,
-      partial:
-          (snapshot?.hasMore ?? _hasMore) ||
-          (snapshot?.loadFailed ?? _loadFailed) ||
-          (snapshot?.totalDirty ?? _resultTotalDirty),
-      filtered: _filtersDirectory,
-    );
-  }
+  bool get _filtersPagesLocally =>
+      (_state.pathFilter.isActive && !_usesLocalScan) ||
+      (_state.scope == LibraryBrowseScope.directory &&
+          (_state.mediaType != LibraryMediaType.all ||
+              _state.playedFilter != LibraryPlayedFilter.all));
 
   LibraryResultStatistics get _statistics => LibraryResultStatistics(
     state: _state,
     loadedCount: _displayItems.length,
-    totalCount: _filtersDirectory
+    totalCount: _filtersPagesLocally
         ? (_reloadDisplaySnapshot?.hasMore ?? _hasMore) ||
                   (_reloadDisplaySnapshot?.loadFailed ?? _loadFailed)
               ? null
@@ -1543,6 +1531,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         widget.initialPreference ??
         LibrarySortPreference(
           scope: widget.initialState.scope,
+          mediaPathFilter: widget.initialState.pathFilter,
           sortBy: widget.initialState.sortBy,
           sortOrder: widget.initialState.sortOrder,
           directoryMediaType:
@@ -1557,6 +1546,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     _state = _restoreAvailableFilters(widget.initialState);
     if (_isRoot && _state.scope.supportsSorting) {
       _state = _state.copyWith(
+        pathFilter: _state.scope.supportsMediaFilters
+            ? _rootPreference.mediaPathFilter
+            : null,
         sortBy: _rootPreference.sortBy,
         sortOrder: _rootPreference.sortOrder,
       );
@@ -1901,7 +1893,14 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         requestTotalCount = cursor.totalCount;
         requestDirty = cursor.dirty;
         _recordCursorDiagnostics(cursor);
-      } while (_filtersDirectory &&
+        // A narrow path can match just a handful of titles in a large library.
+        // Show the first matches while the initial grid continues filling.
+        if (_state.pathFilter.isActive &&
+            _items.isEmpty &&
+            incomingItems.isNotEmpty) {
+          break;
+        }
+      } while (_filtersPagesLocally &&
           cursor.hasMore &&
           !cursor.paginationStalled &&
           incomingItems.length < _pageSize);
@@ -1987,7 +1986,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       } while (scanHasMore &&
           (scanStartIndex <= previousRawCursor ||
               !foundNewIdentity ||
-              (_filtersDirectory &&
+              (_filtersPagesLocally &&
                   rescannedItems.length < previousIds.length + _pageSize)));
       if (!mounted || generation != _generation) return;
       if (revision != _paginationRevision) {
@@ -2089,7 +2088,8 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       if (!mounted || generation != _generation || _loadFailed) return;
       if (_nextStartIndex <= previousCursor) return;
     } while (_hasMore &&
-        (_items.isEmpty || (_filtersDirectory && _items.length < _pageSize)));
+        (_items.isEmpty ||
+            (_filtersPagesLocally && _items.length < _pageSize)));
   }
 
   Future<EmbyItemPage> _requestMediaPage(
@@ -2477,6 +2477,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         final item = _items[index];
         final updated = userData[item.id];
         if (updated == null) continue;
+        _folderCounts.remove(item.id);
         _items[index] = item.copyWith(userData: updated);
       }
     });
@@ -2507,6 +2508,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         : null;
     _pendingPositionRestore = null;
     final generation = ++_generation;
+    _folderCounts.clear();
     _reloadGeneration = generation;
     late final Future<void> trackedReload;
     trackedReload =
@@ -2559,8 +2561,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     if (mounted &&
         generation == _generation &&
         (_state.localFilter != LibraryLocalMediaFilter.all ||
-            _filtersDirectory) &&
-        (_items.isEmpty || (_filtersDirectory && _items.length < _pageSize)) &&
+            _filtersPagesLocally) &&
+        (_items.isEmpty ||
+            (_filtersPagesLocally && _items.length < _pageSize)) &&
         _hasMore &&
         !_loadFailed) {
       await _loadUntilDisplayCapacity(expectedGeneration: generation);
@@ -2629,8 +2632,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         _state.scope.supportsSorting &&
         event is LibrarySortChanged;
     final shouldSaveFilters =
-        _state.scope == LibraryBrowseScope.directory &&
-        event is LibraryFiltersApplied;
+        event is LibraryFiltersApplied &&
+        (_state.scope == LibraryBrowseScope.directory ||
+            (_isRoot && event.draft.pathFilter != _state.pathFilter));
     final shouldSaveScope =
         _isRoot &&
         event is LibraryScopeSelected &&
@@ -2652,6 +2656,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         next.copyWith(
           sortBy: _rootPreference.sortBy,
           sortOrder: _rootPreference.sortOrder,
+          pathFilter: next.scope.supportsMediaFilters
+              ? _rootPreference.mediaPathFilter
+              : null,
           mediaType: restoreFilters ? _rootPreference.directoryMediaType : null,
           playedFilter: restoreFilters
               ? _rootPreference.directoryPlayedFilter
@@ -2663,6 +2670,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       final directory = next.scope == LibraryBrowseScope.directory;
       _rootPreference = LibrarySortPreference(
         scope: next.scope,
+        mediaPathFilter: next.scope.supportsMediaFilters
+            ? next.pathFilter
+            : _rootPreference.mediaPathFilter,
         directoryMediaType: directory
             ? next.mediaType
             : _rootPreference.directoryMediaType,
@@ -2681,6 +2691,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     if (identical(next, _state) || next == _state) return;
     _cancelPendingLocalScanPositionRestore();
     _generation++;
+    _folderCounts.clear();
     _reloadGeneration = null;
     _activeReload = null;
     setState(() {
@@ -2710,6 +2721,14 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       builder: (_) => LibraryFilterSheet(
         initialDraft: LibraryFilterDraft.fromState(_state),
         mediaTypes: _filterMediaTypes,
+        onEditPaths: _isMediaScope
+            ? (initial) => showLibraryPathFilter(
+                context,
+                api: widget.api,
+                root: widget.view,
+                initial: initial,
+              )
+            : null,
         supportsLocalSource: _localSourceFilterAvailable,
         supportsPlayed: widget.profile.supportsPlayedFilter,
         directory: _state.scope == LibraryBrowseScope.directory,
@@ -2874,23 +2893,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       ),
       LibraryBrowseScope.media ||
       LibraryBrowseScope.favorites ||
-      LibraryBrowseScope.facet => api.getLibraryMediaItems(
+      LibraryBrowseScope.facet => _loadLibraryMediaPage(
+        api: api,
         parentId: viewId,
         profile: profile,
         startIndex: startIndex,
         limit: limit,
-        mediaType: state.mediaType,
-        playedFilter: state.playedFilter,
-        favorites: state.scope == LibraryBrowseScope.favorites,
-        sortBy: state.sortBy,
-        sortOrder: state.sortOrder,
-        alphabetFilter: state.alphabetFilter,
-        genreId: state.facet?.kind == LibraryFacetKind.genre
-            ? state.facet!.id
-            : null,
-        tagId: state.facet?.kind == LibraryFacetKind.tag
-            ? state.facet!.id
-            : null,
+        state: state,
       ),
       LibraryBrowseScope.genres || LibraryBrowseScope.tags => Future.value(
         const EmbyItemPage(items: [], totalRecordCount: 0),
@@ -3029,10 +3038,19 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
           ),
         );
         _syncViewDensity();
+        if (mounted &&
+            LibraryWatchStatus.isDirectory(item) &&
+            !widget.api.browseState.offline) {
+          final updated = _queueFolderCount(item.id);
+          setState(() {
+            _folderCounts[item.id] = updated;
+          });
+        }
       case LibraryEntryAction.openFacet:
         final kind = _state.scope == LibraryBrowseScope.genres
             ? LibraryFacetKind.genre
             : LibraryFacetKind.tag;
+        final facet = LibraryFacet(id: item.id, name: item.name, kind: kind);
         await Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => LibraryBrowseScreen.facet(
@@ -3047,7 +3065,11 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
               sortPreferenceStore: widget.sortPreferenceStore,
               viewSession: widget.libraryRoot == null ? null : _viewSession,
               profile: widget.profile,
-              facet: LibraryFacet(id: item.id, name: item.name, kind: kind),
+              facet: facet,
+              initialState: LibraryBrowseState.facet(
+                facet,
+                pathFilter: _rootPreference.mediaPathFilter,
+              ),
             ),
           ),
         );
@@ -3133,6 +3155,60 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     ).showSnackBar(const SnackBar(content: Text('状态刷新失败，可稍后重试')));
   }
 
+  // Only request missing counts as cards enter the grid. Keep the server
+  // load bounded even when a directory contains hundreds of subfolders.
+  Future<int?> _queueFolderCount(String id) {
+    final generation = _generation;
+    final worker = _nextCountWorker++ % _countWorkers.length;
+    final result = _countWorkers[worker].then<int?>((_) async {
+      if (!mounted ||
+          generation != _generation ||
+          widget.api.browseState.offline) {
+        return null;
+      }
+      try {
+        return await widget.api.getFolderUnplayedCount(id);
+      } on Exception {
+        // A failed optional count must not block navigation or imply completion.
+        return null;
+      }
+    });
+    _countWorkers[worker] = result.then<void>((_) {});
+    return result;
+  }
+
+  Widget _buildDirectoryEntry(EmbyItem item, int? count) {
+    Widget entry(int? remaining) {
+      if (_selectedGridDensity == LibraryViewDensity.details) {
+        return _buildDetailsRow(item, count, folderRemaining: remaining);
+      }
+      return LibraryDirectoryEntryCard(
+        key: ValueKey('library-group-${item.id}'),
+        item: item,
+        imageRequest: widget.api.imageRequest(item, maxWidth: 600),
+        onTap: () => _open(item),
+        confirmedPartCount: count,
+        folderRemaining: remaining,
+        onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
+      );
+    }
+
+    if (!LibraryWatchStatus.isDirectory(item) ||
+        widget.api.browseState.offline ||
+        (!_folderCounts.containsKey(item.id) &&
+            LibraryWatchStatus.forDirectory(item) != null)) {
+      return entry(null);
+    }
+    return FutureBuilder<int?>(
+      key: ValueKey('folder-count-${item.id}'),
+      future: _folderCounts.putIfAbsent(
+        item.id,
+        () => _queueFolderCount(item.id),
+      ),
+      builder: (_, snapshot) => entry(snapshot.data),
+    );
+  }
+
   Widget _buildGrid(LibraryGridGeometry geometry) {
     final items = _displayItems;
     final grid = SliverGrid(
@@ -3140,18 +3216,12 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       delegate: SliverChildBuilderDelegate((context, index) {
         final item = items[index];
         final count = widget.api.confirmedPartCount(item.id);
-        if (_selectedGridDensity == LibraryViewDensity.details) {
+        if (_selectedGridDensity == LibraryViewDensity.details &&
+            _state.scope != LibraryBrowseScope.directory) {
           return _buildDetailsRow(item, count);
         }
         return switch (_state.scope) {
-          LibraryBrowseScope.directory => LibraryDirectoryEntryCard(
-            key: ValueKey('library-group-${item.id}'),
-            item: item,
-            imageRequest: widget.api.imageRequest(item, maxWidth: 600),
-            onTap: () => _open(item),
-            confirmedPartCount: count,
-            onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
-          ),
+          LibraryBrowseScope.directory => _buildDirectoryEntry(item, count),
           LibraryBrowseScope.genres ||
           LibraryBrowseScope.tags => _LibraryFacetCard(
             key: ValueKey('library-group-${item.id}'),
@@ -3183,8 +3253,10 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
   }
 
-  Widget _buildDetailsRow(EmbyItem item, int? count) {
-    final status = LibraryWatchStatus.forItem(item);
+  Widget _buildDetailsRow(EmbyItem item, int? count, {int? folderRemaining}) {
+    final status = LibraryWatchStatus.isDirectory(item)
+        ? LibraryWatchStatus.forDirectory(item, remaining: folderRemaining)
+        : LibraryWatchStatus.forItem(item);
     return InkWell(
       key: ValueKey('library-item-${item.id}'),
       onTap: () => _open(item),
@@ -3403,7 +3475,6 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                         child: _LibraryBrowseToolbar(
                           primaryResultLabel: _countLabel,
                           scanProgressLabel: _statistics.scanProgressLabel,
-                          watchSummary: _directoryWatchSummary,
                           sortBy: _state.sortBy,
                           sortOrder: _state.sortOrder,
                           showPlaybackActions:

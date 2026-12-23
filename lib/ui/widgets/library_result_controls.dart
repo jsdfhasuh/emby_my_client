@@ -1,6 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../library/library_browse_state.dart';
+import '../../library/library_path_filter.dart';
+
+extension LibraryPathFilterLabel on LibraryPathFilter {
+  String get summary => mode == LibraryPathMode.exclude
+      ? '排除 ${paths.length} 条路径'
+      : '仅显示 ${paths.length} 条路径';
+}
 
 extension LibraryMediaTypeLabel on LibraryMediaType {
   String get label => switch (this) {
@@ -58,6 +65,7 @@ class LibraryFilterSheet extends StatefulWidget {
     required this.mediaTypes,
     required this.supportsLocalSource,
     required this.supportsPlayed,
+    this.onEditPaths,
     this.directory = false,
     this.photoOnly = false,
   });
@@ -66,6 +74,7 @@ class LibraryFilterSheet extends StatefulWidget {
   final List<LibraryMediaType> mediaTypes;
   final bool supportsLocalSource;
   final bool supportsPlayed;
+  final Future<LibraryPathFilter?> Function(LibraryPathFilter)? onEditPaths;
   final bool directory;
   final bool photoOnly;
 
@@ -85,6 +94,11 @@ class _LibraryFilterSheetState extends State<LibraryFilterSheet> {
       _draft.mediaType.supportsLocalSourceFilter;
 
   void _update(LibraryFilterDraft draft) => setState(() => _draft = draft);
+
+  Future<void> _editPaths() async {
+    final filter = await widget.onEditPaths!(_draft.pathFilter);
+    if (mounted && filter != null) _update(_draft.copyWith(pathFilter: filter));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,7 +179,28 @@ class _LibraryFilterSheetState extends State<LibraryFilterSheet> {
                 ),
               ],
             ],
-            const SizedBox(height: 20),
+            if (widget.onEditPaths != null) ...[
+              const SizedBox(height: 12),
+              ListTile(
+                key: const ValueKey('library-filter-path'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.folder_outlined),
+                title: const Text('路径筛选'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _draft.pathFilter.isActive
+                          ? _draft.pathFilter.summary
+                          : '不限',
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
+                onTap: _editPaths,
+              ),
+            ],
+            const SizedBox(height: 16),
             OverflowBar(
               spacing: 8,
               overflowSpacing: 8,

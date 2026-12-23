@@ -395,6 +395,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('目录 A'), findsOneWidget);
+    expect(find.text('2 项未看完'), findsOneWidget);
+    expect(requests, hasLength(2));
     expect(requests.last.queryParameters['Recursive'], false);
     expect(
       requests.last.queryParameters['IncludeItemTypes'],
@@ -411,6 +413,17 @@ void main() {
       requests.last.queryParameters['IncludeItemTypes'],
       'Folder,CollectionFolder,PhotoAlbum,Movie,Series,Episode,Video,Photo',
     );
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('2 项未看完'), findsNothing);
+    expect(find.text('已看完'), findsOneWidget);
+    expect(requests.last.queryParameters['ParentId'], 'folder-1');
+    expect(requests.last.queryParameters['Recursive'], true);
+    expect(requests.last.queryParameters['Limit'], 1);
+    expect(requests.last.queryParameters, isNot(contains('Filters')));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await api.dispose();
   });
 
   testWidgets('returning from details restores a deeply scrolled position', (
@@ -1147,7 +1160,15 @@ Response<dynamic> _folderResponse(RequestOptions options) {
             'ImageTags': const <String, String>{},
             'BackdropImageTags': const <String>[],
             'Genres': const <String>[],
-            'UserData': const <String, dynamic>{},
+            'UserData': const <String, dynamic>{'UnplayedItemCount': 2},
+          },
+        ]
+      : !isLibraryRoot && query['Filters'] == null
+      ? [
+          {
+            'Id': 'watched',
+            'Type': 'Video',
+            'UserData': const <String, dynamic>{'Played': true},
           },
         ]
       : const <Map<String, dynamic>>[];
