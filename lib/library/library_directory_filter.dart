@@ -2,30 +2,63 @@ import '../models/emby_models.dart';
 import 'library_browse_state.dart';
 import 'library_watch_status.dart';
 
-/// Filters leaf entries without removing navigation into child directories.
+bool hidesCompletedFolders(
+  LibraryBrowseState state, {
+  bool photoOnly = false,
+}) =>
+    state.scope == LibraryBrowseScope.directory &&
+    state.playedFilter == LibraryPlayedFilter.unplayed &&
+    !photoOnly &&
+    state.mediaType != LibraryMediaType.photo;
+
+/// Keep unverified directories navigable, including after failed count requests.
 ///
 /// The source count and cursor belong to the unfiltered directory response.
 /// Keeping them intact lets callers advance past pages with no matching media;
 /// callers must not present [EmbyItemPage.totalRecordCount] as a filtered total.
 EmbyItemPage filterLibraryDirectoryPage(
   EmbyItemPage page,
-  LibraryBrowseState state,
-) {
+  LibraryBrowseState state, {
+  bool photoOnly = false,
+  Map<String, int?> folderCounts = const {},
+}) {
   if (state.mediaType == LibraryMediaType.all &&
       state.playedFilter == LibraryPlayedFilter.all) {
     return page;
   }
   return EmbyItemPage(
     items: page.items
-        .where((item) => libraryDirectoryItemMatches(item, state))
+        .where(
+          (item) => libraryDirectoryItemMatches(
+            item,
+            state,
+            photoOnly: photoOnly,
+            folderRemaining: folderCounts[item.id],
+          ),
+        )
         .toList(growable: false),
     totalRecordCount: page.totalRecordCount,
     rawItemCount: page.rawItemCount,
   );
 }
 
-bool libraryDirectoryItemMatches(EmbyItem item, LibraryBrowseState state) {
-  if (item.isLibraryContainer) return true;
+bool libraryDirectoryItemMatches(
+  EmbyItem item,
+  LibraryBrowseState state, {
+  bool photoOnly = false,
+  int? folderRemaining,
+}) {
+  if (item.isLibraryContainer) {
+    if (!hidesCompletedFolders(state, photoOnly: photoOnly) ||
+        !LibraryWatchStatus.isDirectory(item)) {
+      return true;
+    }
+    return LibraryWatchStatus.forDirectory(
+          item,
+          remaining: folderRemaining,
+        )?.remaining !=
+        0;
+  }
 
   final matchesType = switch (state.mediaType) {
     LibraryMediaType.all => true,

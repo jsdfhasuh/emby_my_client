@@ -137,7 +137,10 @@ void main() {
     tester,
   ) async {
     for (final (data, label) in const [
-      (EmbyUserData(unplayedItemCount: 3, playedPercentage: 25), '3 项未看完'),
+      (
+        EmbyUserData(unplayedItemCount: 3, playedPercentage: 25),
+        '3 项未看完 · 25%',
+      ),
       (EmbyUserData(isPlayed: true), '已看完'),
     ]) {
       await tester.pumpWidget(

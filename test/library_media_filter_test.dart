@@ -175,15 +175,25 @@ void main() {
     );
     expect(directory.queryParameters, isNot(contains('Filters')));
     final count = requests.singleWhere(
-      (request) => request.queryParameters['ParentId'] == 'folder-1',
+      (request) =>
+          request.queryParameters['ParentId'] == 'folder-1' &&
+          request.queryParameters['Filters'] == 'IsUnplayed',
     );
     expect(count.queryParameters['Recursive'], isTrue);
     expect(count.queryParameters['Limit'], 1);
     expect(count.queryParameters['Filters'], 'IsUnplayed');
+    final sample = requests.singleWhere(
+      (request) =>
+          request.queryParameters['ParentId'] == 'folder-1' &&
+          request.queryParameters['Filters'] == null,
+    );
+    expect(sample.queryParameters['Recursive'], isTrue);
+    expect(sample.queryParameters['Limit'], 1);
+    expect(sample.queryParameters['EnableUserData'], isTrue);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('library-group-folder-1')),
-        matching: find.text('3 项未看完'),
+        matching: find.text('3 项未看完 · 40%'),
       ),
       findsOneWidget,
     );
@@ -369,7 +379,7 @@ EmbyApi _sectionApi(List<RequestOptions> requests) {
                   'Items': [
                     {'Id': 'child', 'Type': 'Video'},
                   ],
-                  'TotalRecordCount': 3,
+                  'TotalRecordCount': query['Filters'] == 'IsUnplayed' ? 3 : 5,
                 },
               ),
             );

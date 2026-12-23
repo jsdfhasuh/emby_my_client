@@ -746,33 +746,39 @@ class EmbyApi {
     return _parseLibraryPage(response.data);
   }
 
-  /// Only used for visible folders without a server-provided watch summary.
-  /// A second one-row probe distinguishes an empty folder from a completed one.
-  Future<int?> getFolderUnplayedCount(String folderId) async {
-    Future<EmbyItemPage> probe({required bool unplayed}) async {
-      final response = await _request(
-        () => _dio.get<dynamic>(
-          '/Users/${session.userId}/Items',
-          queryParameters: {
-            'ParentId': folderId,
-            'Recursive': true,
-            'IncludeItemTypes': 'Movie,Episode,Video,Photo',
-            if (unplayed) 'Filters': 'IsUnplayed',
-            'Limit': 1,
-            'EnableImages': false,
-            'EnableUserData': false,
-            'EnableTotalRecordCount': true,
-          },
-        ),
-      );
-      return _parseLibraryPage(response.data);
-    }
+  /// Read the recursive total without downloading the whole folder. If there
+  /// is just one file, its position also gives the folder's playback progress.
+  Future<EmbyItemPage> getFolderMediaSample(
+    String folderId, {
+    bool unplayed = false,
+  }) async {
+    final response = await _request(
+      () => _dio.get<dynamic>(
+        '/Users/${session.userId}/Items',
+        queryParameters: {
+          'ParentId': folderId,
+          'Recursive': true,
+          'IncludeItemTypes': 'Movie,Episode,Video,Photo',
+          if (unplayed) 'Filters': 'IsUnplayed',
+          if (!unplayed) 'Fields': 'RunTimeTicks',
+          'Limit': 1,
+          'EnableImages': false,
+          'EnableUserData': !unplayed,
+          'EnableTotalRecordCount': true,
+        },
+      ),
+    );
+    return _parseLibraryPage(response.data);
+  }
 
-    final pending = await probe(unplayed: true);
+  Future<int?> getFolderUnplayedCount(String folderId) async {
+    final pending = await getFolderMediaSample(folderId, unplayed: true);
     final count = pending.totalRecordCount;
     if (count == null || count < 0) return null;
     if (count > 0) return count;
-    final any = await probe(unplayed: false);
+    if (pending.rawItemCount > 0) return null;
+    // Zero unplayed items alone can also mean the folder is empty.
+    final any = await getFolderMediaSample(folderId);
     return any.rawItemCount > 0 ? 0 : null;
   }
 

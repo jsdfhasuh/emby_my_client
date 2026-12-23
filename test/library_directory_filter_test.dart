@@ -18,7 +18,7 @@ void main() {
     );
   });
 
-  test('every child directory remains navigable through every filter', () {
+  test('only unwatched video browsing hides completed folders', () {
     for (final type in ['Folder', 'CollectionFolder', 'PhotoAlbum']) {
       for (final played in [false, true]) {
         final item = _item(type, data: EmbyUserData(isPlayed: played));
@@ -29,7 +29,10 @@ void main() {
                 item,
                 _state(mediaType: mediaType, playedFilter: playedFilter),
               ),
-              isTrue,
+              !(type != 'PhotoAlbum' &&
+                  played &&
+                  mediaType != LibraryMediaType.photo &&
+                  playedFilter == LibraryPlayedFilter.unplayed),
               reason: '$type / $mediaType / $playedFilter',
             );
           }
@@ -37,6 +40,50 @@ void main() {
       }
     }
   });
+
+  test(
+    'confirmed counts override stale flags and missing counts stay visible',
+    () {
+      final state = _state(playedFilter: LibraryPlayedFilter.unplayed);
+      final page = EmbyItemPage(
+        items: [
+          _item('Folder', id: 'unknown'),
+          _item('Folder', id: 'finished'),
+          _item(
+            'Folder',
+            id: 'started',
+            data: const EmbyUserData(isPlayed: true, unplayedItemCount: 2),
+          ),
+          _item(
+            'Folder',
+            id: 'reopened',
+            data: const EmbyUserData(isPlayed: true),
+          ),
+        ],
+      );
+      const counts = {'finished': 0, 'reopened': 1};
+      final filtered = filterLibraryDirectoryPage(
+        page,
+        state,
+        folderCounts: counts,
+      );
+      expect(filtered.items.map((item) => item.id), [
+        'unknown',
+        'started',
+        'reopened',
+      ]);
+      expect(filtered.rawItemCount, 4);
+      expect(
+        filterLibraryDirectoryPage(
+          page,
+          state,
+          photoOnly: true,
+          folderCounts: counts,
+        ).items,
+        page.items,
+      );
+    },
+  );
 
   test('media types filter leaves without changing their order', () {
     final page = EmbyItemPage(

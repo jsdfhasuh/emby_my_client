@@ -346,23 +346,6 @@ Future<EmbyItemPage> _loadLocalMediaScanPage({
     )
     .then(state.pathFilter.apply);
 
-Future<EmbyItemPage> _loadDirectoryPage({
-  required EmbyApi api,
-  required String parentId,
-  required LibraryBrowseState state,
-  required int startIndex,
-  required int limit,
-}) async => filterLibraryDirectoryPage(
-  await api.getDirectoryChildren(
-    parentId: parentId,
-    startIndex: startIndex,
-    limit: limit,
-    sortBy: state.sortBy,
-    sortOrder: state.sortOrder,
-  ),
-  state,
-);
-
 Future<LibraryBrowseState> restoreLibraryRootSortState({
   required EmbyApi api,
   required String libraryId,
@@ -1098,6 +1081,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   bool _reportedTotalBelowLoaded = false;
   int _generation = 0;
   final _folderCounts = <String, Future<int?>>{};
+  final _folderStatuses = <String, Future<LibraryWatchStatus?>>{};
   final _countWorkers = List.filled(3, Future<void>.value());
   int _nextCountWorker = 0;
   int _paginationRevision = 0;
@@ -2092,6 +2076,46 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
             (_filtersPagesLocally && _items.length < _pageSize)));
   }
 
+  bool get _photoOnly =>
+      widget.profile.kind == LibraryContentProfileKind.photos;
+
+  Future<EmbyItemPage> _loadDirectoryPage({
+    required EmbyApi api,
+    required String parentId,
+    required LibraryBrowseState state,
+    required int startIndex,
+    required int limit,
+  }) async {
+    final generation = _generation;
+    final photoOnly = _photoOnly;
+    final page = await api.getDirectoryChildren(
+      parentId: parentId,
+      startIndex: startIndex,
+      limit: limit,
+      sortBy: state.sortBy,
+      sortOrder: state.sortOrder,
+    );
+    final counts = <String, int?>{};
+    // Decide membership before advancing the raw cursor. An entire page of
+    // completed folders must not strand matches on the following page.
+    if (mounted &&
+        generation == _generation &&
+        !api.browseState.offline &&
+        hidesCompletedFolders(state, photoOnly: photoOnly)) {
+      await Future.wait(
+        page.items.where(LibraryWatchStatus.isDirectory).map((item) async {
+          counts[item.id] = await _remainingFor(item);
+        }),
+      );
+    }
+    return filterLibraryDirectoryPage(
+      page,
+      state,
+      photoOnly: photoOnly,
+      folderCounts: counts,
+    );
+  }
+
   Future<EmbyItemPage> _requestMediaPage(
     LibraryBrowseState state,
     int startIndex, [
@@ -2431,10 +2455,23 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         .where((entry) {
           final item = loadedItems[entry.key];
           if (item != null && state.scope == LibraryBrowseScope.directory) {
-            return libraryDirectoryItemMatches(item, state) !=
-                libraryDirectoryItemMatches(
-                  item.copyWith(userData: entry.value),
+            final updated = item.copyWith(userData: entry.value);
+            // A push can omit both the count and the played flag. Recheck
+            // membership using the same recursive probe as the initial load.
+            if (LibraryWatchStatus.isDirectory(item) &&
+                hidesCompletedFolders(state, photoOnly: _photoOnly) &&
+                LibraryWatchStatus.forDirectory(updated)?.remaining == null) {
+              return true;
+            }
+            return libraryDirectoryItemMatches(
+                  item,
                   state,
+                  photoOnly: _photoOnly,
+                ) !=
+                libraryDirectoryItemMatches(
+                  updated,
+                  state,
+                  photoOnly: _photoOnly,
                 );
           }
           return item != null &&
@@ -2478,6 +2515,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         final updated = userData[item.id];
         if (updated == null) continue;
         _folderCounts.remove(item.id);
+        _folderStatuses.remove(item.id);
         _items[index] = item.copyWith(userData: updated);
       }
     });
@@ -2509,6 +2547,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     _pendingPositionRestore = null;
     final generation = ++_generation;
     _folderCounts.clear();
+    _folderStatuses.clear();
     _reloadGeneration = generation;
     late final Future<void> trackedReload;
     trackedReload =
@@ -2692,6 +2731,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     _cancelPendingLocalScanPositionRestore();
     _generation++;
     _folderCounts.clear();
+    _folderStatuses.clear();
     _reloadGeneration = null;
     _activeReload = null;
     setState(() {
@@ -3041,10 +3081,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         if (mounted &&
             LibraryWatchStatus.isDirectory(item) &&
             !widget.api.browseState.offline) {
-          final updated = _queueFolderCount(item.id);
-          setState(() {
-            _folderCounts[item.id] = updated;
-          });
+          await _refreshFolder(item);
         }
       case LibraryEntryAction.openFacet:
         final kind = _state.scope == LibraryBrowseScope.genres
@@ -3155,19 +3192,18 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     ).showSnackBar(const SnackBar(content: Text('状态刷新失败，可稍后重试')));
   }
 
-  // Only request missing counts as cards enter the grid. Keep the server
-  // load bounded even when a directory contains hundreds of subfolders.
-  Future<int?> _queueFolderCount(String id) {
+  // Counts for filtering and progress for visible cards share a concurrency cap.
+  Future<T?> _queueFolderProbe<T>(Future<T?> Function() probe) {
     final generation = _generation;
     final worker = _nextCountWorker++ % _countWorkers.length;
-    final result = _countWorkers[worker].then<int?>((_) async {
+    final result = _countWorkers[worker].then<T?>((_) async {
       if (!mounted ||
           generation != _generation ||
           widget.api.browseState.offline) {
         return null;
       }
       try {
-        return await widget.api.getFolderUnplayedCount(id);
+        return await probe();
       } on Exception {
         // A failed optional count must not block navigation or imply completion.
         return null;
@@ -3177,10 +3213,81 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     return result;
   }
 
+  Future<int?> _remainingFor(EmbyItem item) {
+    final cached = _folderCounts[item.id];
+    if (cached != null) return cached;
+    final known = LibraryWatchStatus.forDirectory(item)?.remaining;
+    if (known != null) return Future.value(known);
+    return _folderCounts[item.id] = _queueFolderProbe<int>(
+      () => widget.api.getFolderUnplayedCount(item.id),
+    );
+  }
+
+  Future<LibraryWatchStatus?> _loadFolderStatus(
+    EmbyItem item, {
+    bool refresh = false,
+  }) async {
+    final generation = _generation;
+    final remaining = await _remainingFor(item);
+    if (refresh &&
+        mounted &&
+        generation == _generation &&
+        remaining != 0 &&
+        item.userData.playedPercentage > 0) {
+      final fresh = await _queueFolderProbe<EmbyUserData>(() async {
+        final data = await widget.api.getUserDataForItems([item.id]);
+        return data[item.id];
+      });
+      if (fresh != null) item = item.copyWith(userData: fresh);
+    }
+    final status = LibraryWatchStatus.forDirectory(item, remaining: remaining);
+    if (!mounted ||
+        generation != _generation ||
+        remaining == null ||
+        remaining == 0 ||
+        status?.progress != null) {
+      return status;
+    }
+    final sample = await _queueFolderProbe<EmbyItemPage>(
+      () => widget.api.getFolderMediaSample(item.id),
+    );
+    return LibraryWatchStatus.forDirectory(
+      item,
+      remaining: remaining,
+      sample: sample,
+    );
+  }
+
+  Future<void> _refreshFolder(EmbyItem item) async {
+    final updated = _queueFolderProbe<int>(
+      () => widget.api.getFolderUnplayedCount(item.id),
+    );
+    setState(() {
+      _folderCounts[item.id] = updated;
+      _folderStatuses[item.id] = _loadFolderStatus(item, refresh: true);
+    });
+    if (await updated != 0 ||
+        !mounted ||
+        !identical(_folderCounts[item.id], updated) ||
+        !hidesCompletedFolders(_state, photoOnly: _photoOnly)) {
+      return;
+    }
+    // This is a local filter. The source directory and its raw offset did
+    // not change when the last file was watched.
+    setState(() {
+      _paginationRevision++;
+      _items.removeWhere((entry) => entry.id == item.id);
+      _seenItemIds.remove(item.id);
+    });
+    if (_hasMore && _items.length < _pageSize && !_loadFailed) {
+      await _loadUntilDisplayCapacity();
+    }
+  }
+
   Widget _buildDirectoryEntry(EmbyItem item, int? count) {
-    Widget entry(int? remaining) {
+    Widget entry(LibraryWatchStatus? status) {
       if (_selectedGridDensity == LibraryViewDensity.details) {
-        return _buildDetailsRow(item, count, folderRemaining: remaining);
+        return _buildDetailsRow(item, count, folderStatus: status);
       }
       return LibraryDirectoryEntryCard(
         key: ValueKey('library-group-${item.id}'),
@@ -3188,22 +3295,27 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         imageRequest: widget.api.imageRequest(item, maxWidth: 600),
         onTap: () => _open(item),
         confirmedPartCount: count,
-        folderRemaining: remaining,
+        folderStatus: status,
         onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
       );
     }
 
     if (!LibraryWatchStatus.isDirectory(item) ||
-        widget.api.browseState.offline ||
-        (!_folderCounts.containsKey(item.id) &&
-            LibraryWatchStatus.forDirectory(item) != null)) {
+        widget.api.browseState.offline) {
       return entry(null);
     }
-    return FutureBuilder<int?>(
+    final embedded = LibraryWatchStatus.forDirectory(item);
+    if (!_folderCounts.containsKey(item.id) &&
+        embedded != null &&
+        embedded.remaining != null &&
+        (embedded.remaining == 0 || embedded.progress != null)) {
+      return entry(embedded);
+    }
+    return FutureBuilder<LibraryWatchStatus?>(
       key: ValueKey('folder-count-${item.id}'),
-      future: _folderCounts.putIfAbsent(
+      future: _folderStatuses.putIfAbsent(
         item.id,
-        () => _queueFolderCount(item.id),
+        () => _loadFolderStatus(item),
       ),
       builder: (_, snapshot) => entry(snapshot.data),
     );
@@ -3253,9 +3365,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
   }
 
-  Widget _buildDetailsRow(EmbyItem item, int? count, {int? folderRemaining}) {
+  Widget _buildDetailsRow(
+    EmbyItem item,
+    int? count, {
+    LibraryWatchStatus? folderStatus,
+  }) {
     final status = LibraryWatchStatus.isDirectory(item)
-        ? LibraryWatchStatus.forDirectory(item, remaining: folderRemaining)
+        ? folderStatus ?? LibraryWatchStatus.forDirectory(item)
         : LibraryWatchStatus.forItem(item);
     return InkWell(
       key: ValueKey('library-item-${item.id}'),

@@ -82,6 +82,125 @@ void main() {
   );
 
   testWidgets(
+    'unwatched skips a page of completed folders and retains unknown ones',
+    (tester) async {
+      final api = _DirectoryApi({
+        _library.id: [
+          for (var index = 0; index < 59; index++)
+            _item('done-$index', 'Folder', played: true),
+          _item('verified-done', 'Folder'),
+          _item('pending', 'Folder'),
+          _item('unknown', 'Folder'),
+          _item('video', 'Video', percentage: 30),
+        ],
+      });
+      api.folderCounts.addAll({'verified-done': 0, 'pending': 2});
+      api.folderSamples['pending'] = EmbyItemPage(
+        items: [_item('first', 'Video')],
+        totalRecordCount: 5,
+      );
+      await _pumpDirectory(
+        tester,
+        api,
+        state: const LibraryBrowseState.directory(
+          playedFilter: LibraryPlayedFilter.unplayed,
+        ),
+      );
+      expect(api.startsFor(_library.id), [0, 60]);
+      expect(api.countRequests, ['verified-done', 'pending', 'unknown']);
+      expect(_debug(tester).debugLoadedItemIds, [
+        'pending',
+        'unknown',
+        'video',
+      ]);
+      expect(_debug(tester).debugNextStartIndex, 63);
+      expect(_count(tester), '目录筛选共 3 项（含目录）');
+      expect(find.text('2 项未看完 · 60%'), findsOneWidget);
+      expect(find.text('观看中 30%'), findsOneWidget);
+      final bar = find.descendant(
+        of: _card('pending'),
+        matching: find.byType(LinearProgressIndicator),
+      );
+      expect(tester.widget<LinearProgressIndicator>(bar).value, 0.6);
+      await _dispose(tester, api);
+    },
+  );
+
+  testWidgets(
+    'returning to unwatched refreshes progress then removes the completed folder',
+    (tester) async {
+      final folder = _item('folder', 'Folder');
+      final api = _DirectoryApi({
+        _library.id: [folder],
+        folder.id: [_item('video', 'Video')],
+      });
+      api.folderCounts[folder.id] = 1;
+      void setProgress(double percentage) {
+        api.folderSamples[folder.id] = EmbyItemPage(
+          items: [_item('video', 'Video', percentage: percentage)],
+          totalRecordCount: 1,
+        );
+      }
+
+      setProgress(20);
+      await _pumpDirectory(
+        tester,
+        api,
+        state: const LibraryBrowseState.directory(
+          playedFilter: LibraryPlayedFilter.unplayed,
+        ),
+      );
+      expect(find.text('1 项未看完 · 20%'), findsOneWidget);
+      await tester.tap(_card(folder.id));
+      await tester.pumpAndSettle();
+      setProgress(65);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('1 项未看完 · 65%'), findsOneWidget);
+      await tester.tap(_card(folder.id));
+      await tester.pumpAndSettle();
+      api.folderCounts[folder.id] = 0;
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(_card(folder.id), findsNothing);
+      expect(_debug(tester).debugLoadedItemIds, isEmpty);
+      expect(_debug(tester).debugNextStartIndex, 1);
+      expect(_count(tester), '目录筛选共 0 项（含目录）');
+      expect(find.text('没有符合筛选条件的项目'), findsOneWidget);
+      await _dispose(tester, api);
+    },
+  );
+
+  testWidgets(
+    'percentage-only folders stay accessible when the count fails and refresh on return',
+    (tester) async {
+      final folder = _item('folder', 'Folder', percentage: 35);
+      final api = _DirectoryApi({
+        _library.id: [folder],
+        folder.id: [_item('video', 'Video')],
+      });
+      api.failedCountIds.add(folder.id);
+      await _pumpDirectory(
+        tester,
+        api,
+        state: const LibraryBrowseState.directory(
+          playedFilter: LibraryPlayedFilter.unplayed,
+        ),
+      );
+      expect(find.text('观看中 35%'), findsOneWidget);
+      expect(_debug(tester).debugLoadFailed, isFalse);
+      await tester.tap(_card(folder.id));
+      await tester.pumpAndSettle();
+      api.folderUserData[folder.id] = const EmbyUserData(playedPercentage: 57);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('观看中 57%'), findsOneWidget);
+      expect(_count(tester), '目录筛选共 1 项（含目录）');
+      await _dispose(tester, api);
+    },
+  );
+
+  testWidgets(
     'a zero-match first raw page does not hide a later watched video',
     (tester) async {
       final api = _DirectoryApi({
@@ -379,6 +498,32 @@ class _DirectoryApi extends EmbyApi {
 
   final Map<String, List<EmbyItem>> children;
   final List<({String parentId, int startIndex})> calls = [];
+  final folderCounts = <String, int>{};
+  final folderSamples = <String, EmbyItemPage>{};
+  final countRequests = <String>[];
+  final failedCountIds = <String>{};
+  final folderUserData = <String, EmbyUserData>{};
+
+  @override
+  Future<Map<String, EmbyUserData>> getUserDataForItems(
+    Iterable<String> itemIds,
+  ) async => {
+    for (final id in itemIds)
+      if (folderUserData.containsKey(id)) id: folderUserData[id]!,
+  };
+
+  @override
+  Future<int?> getFolderUnplayedCount(String folderId) async {
+    countRequests.add(folderId);
+    if (failedCountIds.contains(folderId)) throw Exception('count failed');
+    return folderCounts[folderId];
+  }
+
+  @override
+  Future<EmbyItemPage> getFolderMediaSample(
+    String folderId, {
+    bool unplayed = false,
+  }) async => folderSamples[folderId] ?? EmbyItemPage(items: const []);
 
   List<int> startsFor(String parentId) => calls
       .where((call) => call.parentId == parentId)

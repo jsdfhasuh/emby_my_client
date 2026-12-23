@@ -395,7 +395,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('目录 A'), findsOneWidget);
-    expect(find.text('2 项未看完'), findsOneWidget);
+    expect(find.text('2 项未看完 · 50%'), findsOneWidget);
     expect(requests, hasLength(2));
     expect(requests.last.queryParameters['Recursive'], false);
     expect(
@@ -416,7 +416,7 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('2 项未看完'), findsNothing);
+    expect(find.text('2 项未看完 · 50%'), findsNothing);
     expect(find.text('已看完'), findsOneWidget);
     expect(requests.last.queryParameters['ParentId'], 'folder-1');
     expect(requests.last.queryParameters['Recursive'], true);
@@ -1160,7 +1160,10 @@ Response<dynamic> _folderResponse(RequestOptions options) {
             'ImageTags': const <String, String>{},
             'BackdropImageTags': const <String>[],
             'Genres': const <String>[],
-            'UserData': const <String, dynamic>{'UnplayedItemCount': 2},
+            'UserData': const <String, dynamic>{
+              'UnplayedItemCount': 2,
+              'PlayedPercentage': 50,
+            },
           },
         ]
       : !isLibraryRoot && query['Filters'] == null

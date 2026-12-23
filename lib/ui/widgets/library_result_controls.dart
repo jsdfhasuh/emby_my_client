@@ -174,7 +174,7 @@ class _LibraryFilterSheetState extends State<LibraryFilterSheet> {
                 Text(
                   _isPhoto
                       ? '筛选当前目录的图片，子目录和相册入口始终保留。'
-                      : '筛选当前目录的媒体，子目录和相册入口始终保留。未看完包含观看中；图片按是否已查看筛选。',
+                      : '「未看完」包含观看中的媒体，并隐藏已全部看完的文件夹。图片按是否已查看筛选。',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],

@@ -17,9 +17,40 @@ void main() {
         data: const EmbyUserData(unplayedItemCount: 7, playedPercentage: 30),
       ),
     )!;
-    expect(partial.label, '7 项未看完');
+    expect(partial.label, '7 项未看完 · 30%');
     expect(partial.progress, 0.3);
+    final percentageOnly = LibraryWatchStatus.forDirectory(
+      _item(type: 'Folder', data: const EmbyUserData(playedPercentage: 35)),
+    )!;
+    expect(percentageOnly.label, '观看中 35%');
+    expect(percentageOnly.remaining, isNull);
+    expect(percentageOnly.progress, 0.35);
   });
+
+  test(
+    'one remaining video shows playback position when it is the only file',
+    () {
+      final folder = _item(type: 'Folder');
+      final video = _item(
+        data: const EmbyUserData(playbackPositionTicks: 25),
+        duration: 100,
+      );
+      final status = LibraryWatchStatus.forDirectory(
+        folder,
+        remaining: 1,
+        sample: EmbyItemPage(items: [video], totalRecordCount: 1),
+      )!;
+      expect(status.label, '1 项未看完 · 25%');
+      expect(status.progress, 0.25);
+      final multiple = LibraryWatchStatus.forDirectory(
+        folder,
+        remaining: 1,
+        sample: EmbyItemPage(items: [video], totalRecordCount: 5),
+      )!;
+      expect(multiple.label, '1 项未看完 · 80%');
+      expect(multiple.progress, 0.8);
+    },
+  );
 
   test('containers never inherit a leaf watch badge from user data', () {
     for (final type in [

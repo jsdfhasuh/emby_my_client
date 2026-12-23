@@ -19,7 +19,11 @@ class LibraryWatchStatus {
   static bool isDirectory(EmbyItem item) =>
       item.type == 'Folder' || item.type == 'CollectionFolder';
 
-  static LibraryWatchStatus? forDirectory(EmbyItem item, {int? remaining}) {
+  static LibraryWatchStatus? forDirectory(
+    EmbyItem item, {
+    int? remaining,
+    EmbyItemPage? sample,
+  }) {
     final data = item.userData;
     // A missing count is also parsed as zero. Require an explicit completion
     // flag or a verified zero for a nonempty directory before showing a tick.
@@ -28,11 +32,23 @@ class LibraryWatchStatus {
         : data.isPlayed
         ? 0
         : null;
-    if (remaining == null) return null;
     final percentage = data.playedPercentage;
-    final progress = remaining > 0 && percentage > 0 && percentage < 100
+    double? progress = remaining != 0 && percentage > 0 && percentage < 100
         ? percentage / 100
         : null;
+    if (remaining == null && progress == null) return null;
+    final total = sample?.totalRecordCount;
+    if (remaining != null &&
+        remaining > 0 &&
+        total != null &&
+        total >= remaining) {
+      if (total == 1 && sample!.items.length == 1) {
+        progress = forItem(sample.items.single)?.progress;
+      } else if (total > 1) {
+        progress = (total - remaining) / total;
+      }
+    }
+    if (progress == 0) progress = null;
     return LibraryWatchStatus._(
       state: remaining == 0
           ? LibraryWatchState.watched
@@ -88,6 +104,8 @@ class LibraryWatchStatus {
 
   String get label => switch (remaining) {
     0 => '已看完',
+    final count? when progress != null =>
+      '$count 项未看完 · ${(progress! * 100).round().clamp(1, 99)}%',
     final count? => '$count 项未看完',
     null => switch (state) {
       LibraryWatchState.unwatched => isPhoto ? '未查看' : '未观看',
