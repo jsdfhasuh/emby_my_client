@@ -255,6 +255,7 @@ class _HomeScreenState extends State<HomeScreen> {
       case LibraryEntryAction.openPhoto:
         await _openShelfPhoto(section, item);
         return;
+      case LibraryEntryAction.playFolderVideo:
       case LibraryEntryAction.openDetail:
         await _openDetail(
           item,

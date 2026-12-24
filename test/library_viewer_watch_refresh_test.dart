@@ -12,55 +12,48 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets(
-    'tapping a directory video opens its page and swipes past folders',
-    (tester) async {
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (_) async => null,
-      );
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-      );
-      final api = _ViewerRefreshApi([
-        _item('photo', 'Photo'),
-        _item('first-video', 'Video'),
-        _item('folder', 'Folder'),
-        _item('next-video', 'Video'),
-      ]);
-      addTearDown(api.dispose);
-      // Exercise the real directory route without starting a native player.
-      api.browseState.cached('fixture', null, disconnected: true);
-      await _pumpDirectory(tester, api, const LibraryBrowseState.directory());
-      await tester.tap(find.byKey(const ValueKey('library-group-first-video')));
-      await tester.pumpAndSettle();
-      final viewer = tester.widget<PhotoViewerScreen>(
-        find.byType(PhotoViewerScreen),
-      );
-      expect(viewer.source, isA<DirectoryPhotoSource>());
-      expect(viewer.source.initialItemId, 'first-video');
-      expect(find.text('2 / 3'), findsOneWidget);
+  testWidgets('a folder photo gallery swipes only between photos', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (_) async => null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final api = _ViewerRefreshApi([
+      _item('photo', 'Photo'),
+      _item('first-video', 'Video'),
+      _item('folder', 'Folder'),
+      _item('next-video', 'Video'),
+      _item('next-photo', 'Photo'),
+    ]);
+    addTearDown(api.dispose);
+    api.browseState.cached('fixture', null, disconnected: true);
+    await _pumpDirectory(tester, api, const LibraryBrowseState.directory());
+    final viewer = await _openPhoto(tester);
+    expect(viewer.source.initialItemId, 'photo');
+    expect(find.text('1 / 2'), findsOneWidget);
 
-      for (final (dx, title, position) in const [
-        (-800.0, 'next-video', '3 / 3'),
-        (800.0, 'first-video', '2 / 3'),
-        (800.0, 'photo', '1 / 3'),
-      ]) {
-        await tester.drag(find.byType(PageView), Offset(dx, 0));
-        await tester.pumpAndSettle();
-        expect(find.text(title), findsOneWidget);
-        expect(find.text(position), findsOneWidget);
-      }
-
-      await tester.tap(find.byTooltip('返回'));
+    for (final (dx, title, position) in const [
+      (-800.0, 'next-photo', '2 / 2'),
+      (800.0, 'photo', '1 / 2'),
+    ]) {
+      await tester.drag(find.byType(PageView), Offset(dx, 0));
       await tester.pumpAndSettle();
-      expect(find.byType(PhotoViewerScreen), findsNothing);
-      expect(find.byKey(const ValueKey('library-group-photo')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(position), findsOneWidget);
+    }
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoViewerScreen), findsNothing);
+    expect(find.byKey(const ValueKey('library-group-photo')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'returning a viewed photo refreshes filtered directory membership',
@@ -221,7 +214,7 @@ Future<PhotoViewerScreen> _openPhoto(WidgetTester tester) async {
     find.byType(PhotoViewerScreen),
   );
   expect(viewer.source, isA<DirectoryPhotoSource>());
-  expect(viewer.source.mode, MediaViewerMode.homeMedia);
+  expect(viewer.source.mode, MediaViewerMode.photosOnly);
   return viewer;
 }
 

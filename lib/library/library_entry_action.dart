@@ -5,22 +5,29 @@ import 'library_content_profile.dart';
 
 enum LibraryEntryAction {
   openDirectory,
+  playFolderVideo,
   openPhoto,
   openDetail,
   openFacet,
   unsupported,
 }
 
+bool isFolderVideo(EmbyItem item) =>
+    item.isPlayable &&
+    item.canPlay &&
+    !item.isPhoto &&
+    !item.isLibraryContainer &&
+    !item.isSeries &&
+    item.type != 'Season' &&
+    item.id.isNotEmpty;
+
 MediaViewerMode libraryViewerMode(
   LibraryContentProfile profile,
   LibraryBrowseScope scope,
 ) {
+  if (scope == LibraryBrowseScope.directory) return MediaViewerMode.photosOnly;
   if (profile.kind == LibraryContentProfileKind.homeVideosAndPhotos) {
     return MediaViewerMode.homeMedia;
-  }
-  if (scope == LibraryBrowseScope.directory &&
-      profile.allowedMediaTypes.contains(LibraryMediaType.photo)) {
-    return MediaViewerMode.photosAndVideos;
   }
   return MediaViewerMode.photosOnly;
 }
@@ -32,11 +39,8 @@ LibraryEntryAction resolveLibraryEntryAction(
 ) => switch (scope) {
   LibraryBrowseScope.genres ||
   LibraryBrowseScope.tags => LibraryEntryAction.openFacet,
-  LibraryBrowseScope.directory
-      when !item.isLibraryContainer &&
-          libraryViewerMode(profile, scope).accepts(item) &&
-          profile.allowedMediaTypes.contains(LibraryMediaType.photo) =>
-    LibraryEntryAction.openPhoto,
+  LibraryBrowseScope.directory when isFolderVideo(item) =>
+    LibraryEntryAction.playFolderVideo,
   LibraryBrowseScope.media ||
   LibraryBrowseScope.directory ||
   LibraryBrowseScope.favorites ||

@@ -5,6 +5,8 @@ import 'package:emby_my_client/core/diagnostic_log.dart';
 import 'package:emby_my_client/data/emby_api.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/playback/cache/playback_cache_storage.dart';
+import 'package:emby_my_client/playback/cache/playback_cache_storage_scope.dart';
+import 'package:emby_my_client/ui/library_screen.dart';
 import 'package:emby_my_client/playback/multipart_media.dart';
 import 'package:emby_my_client/playback/playback_queue.dart';
 import 'package:emby_my_client/playback/playback_engine.dart';
@@ -390,6 +392,136 @@ void main() {
     await _flush(tester);
     await _close(tester);
   });
+
+  testWidgets(
+    'folder playback starts at the tapped video, seeks, swipes and pages in order',
+    (tester) async {
+      final fixture = await _mount(tester, episodeQueue: true);
+      final pages = <int>[];
+      final refreshed = <String>{};
+      final entries = [
+        {'Id': 'earlier', 'Name': 'Earlier', 'Type': 'Video'},
+        {'Id': 'generated', 'Name': 'Tapped', 'Type': 'Video'},
+        {'Id': 'subfolder', 'Name': 'Folder', 'Type': 'Folder'},
+        for (var i = 3; i < 120; i++)
+          {'Id': 'photo-$i', 'Name': 'Photo', 'Type': 'Photo'},
+        {'Id': 'generated-next', 'Name': 'Later', 'Type': 'Video'},
+      ];
+      fixture.origin.itemsResponse = (uri) {
+        final query = uri.queryParameters;
+        if (query['Ids'] case final ids?) {
+          refreshed.addAll(ids.split(','));
+          return {
+            'Items': entries
+                .where((entry) => refreshed.contains(entry['Id']))
+                .toList(),
+          };
+        }
+        if (query['ParentId'] != 'folder') {
+          return {'Items': [], 'TotalRecordCount': 0};
+        }
+        final start = int.parse(query['StartIndex']!);
+        pages.add(start);
+        return {
+          'Items': entries.skip(start).take(60).toList(),
+          'TotalRecordCount': entries.length,
+        };
+      };
+      await tester.pumpWidget(
+        PlayerPlaybackBackendScope(
+          create: () {
+            final engine = _Engine();
+            fixture.engines.add(engine);
+            return PlayerPlaybackBackend(
+              engine: engine,
+              buildVideo: (_) => const SizedBox.expand(),
+            );
+          },
+          child: PlaybackSettingsRepositoryScope(
+            repository: fixture.settings,
+            child: PlaybackCacheStorageScope(
+              storage: PlatformPlaybackCacheStorage(
+                rootResolver: () async => fixture.directory,
+                freeBytesResolver: (_) async => 1000000000,
+              ),
+              child: MaterialApp(
+                home: LibraryBrowseScreen.directory(
+                  api: fixture.api,
+                  view: EmbyItem.fromJson({
+                    'Id': 'folder',
+                    'Type': 'Folder',
+                    'Name': 'Folder',
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final card = find.byKey(const ValueKey('library-group-generated'));
+      await _until(tester, () => card.hitTestable().evaluate().isNotEmpty);
+      await tester.tap(card);
+      await _until(
+        tester,
+        () => fixture.engines.isNotEmpty && fixture.engines.last.isPlaying,
+      );
+      final player = tester.widget<PlayerScreen>(find.byType(PlayerScreen));
+      final queue = player.queue! as FolderPlaybackQueue;
+      expect(player.item.id, 'generated');
+      expect(queue.items.map((item) => item.id), ['earlier', 'generated']);
+      expect(pages, [0]);
+      expect(queue.hasDeferredItems, isTrue);
+      final first = fixture.engines.single;
+      first.positions.add(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.text('10 秒后播放下一集'), findsNothing);
+      final viewport = tester.getRect(
+        find.byKey(const ValueKey('player-video')),
+      );
+      final middle = viewport.center - const Offset(0, 100);
+      await tester.dragFrom(middle, const Offset(-110, 0));
+      await _flush(tester);
+      expect(first.seeks, isNotEmpty);
+      await tester.dragFrom(middle, const Offset(0, -36));
+      final cancelled = await tester.startGesture(middle);
+      await cancelled.moveBy(const Offset(0, -130));
+      await cancelled.cancel();
+      await _flush(tester);
+      expect(pages, [0]);
+      expect(fixture.engines, hasLength(1));
+      await tester.dragFrom(middle, const Offset(0, -160));
+      await _until(
+        tester,
+        () => fixture.engines.length == 2 && fixture.engines.last.isPlaying,
+      );
+      expect(pages, [0, 60, 120]);
+      expect(queue.items.map((item) => item.id), [
+        'earlier',
+        'generated',
+        'generated-next',
+      ]);
+      expect(queue.currentItemId, 'generated-next');
+      expect(first.disposals, 1);
+      await tester.tap(find.text('视频列表'));
+      await _flush(tester);
+      expect(find.text('Earlier'), findsOneWidget);
+      expect(find.text('Tapped'), findsOneWidget);
+      expect(find.text('Later'), findsOneWidget);
+      expect(find.text('Photo'), findsNothing);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await _flush(tester);
+      await tester.dragFrom(middle, const Offset(0, 160));
+      await _until(
+        tester,
+        () => fixture.engines.length == 3 && fixture.engines.last.isPlaying,
+      );
+      expect(queue.currentItemId, 'generated');
+      await _close(tester);
+      await _until(tester, () => refreshed.isNotEmpty);
+      expect(refreshed, {'generated', 'generated-next'});
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('a single episode advances when the countdown expires', (
     tester,

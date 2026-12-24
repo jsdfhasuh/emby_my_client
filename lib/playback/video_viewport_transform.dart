@@ -1,8 +1,15 @@
 import 'dart:ui';
 
-enum PlayerDragMode { idle, blocked, seek, adjust, viewport }
+enum PlayerDragMode { idle, blocked, seek, adjust, changeVideo, viewport }
 
 class PlayerGestureArbiter {
+  static bool inCenter(Offset start, Size viewport) =>
+      start.dx >= viewport.width * .3 && start.dx <= viewport.width * .7;
+
+  static bool commitsVideoSwipe(Offset delta, Size viewport) =>
+      delta.dy.abs() >= (viewport.height * .12).clamp(48.0, 96.0) &&
+      delta.dy.abs() > delta.dx.abs() * 1.25;
+
   static bool accepts(Offset start, Size viewport) =>
       start.dx >= 24 &&
       start.dx <= viewport.width - 24 &&
@@ -13,12 +20,12 @@ class PlayerGestureArbiter {
     required Offset delta,
     required bool zoomed,
     required bool pinching,
+    bool inCenter = false,
   }) {
     if (zoomed || pinching) return PlayerDragMode.viewport;
     if (delta.distance < 6) return PlayerDragMode.idle;
-    return delta.dx.abs() >= delta.dy.abs()
-        ? PlayerDragMode.seek
-        : PlayerDragMode.adjust;
+    if (delta.dx.abs() >= delta.dy.abs()) return PlayerDragMode.seek;
+    return inCenter ? PlayerDragMode.changeVideo : PlayerDragMode.adjust;
   }
 }
 

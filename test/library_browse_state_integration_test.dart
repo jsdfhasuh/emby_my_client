@@ -251,7 +251,7 @@ void main() {
   });
 
   testWidgets(
-    'directory movies and shows open details and video keeps a details action',
+    'series open details and all folder videos keep a details action',
     (tester) async {
       _setCompactView(tester);
       final api = _mixedDirectoryApi();
@@ -263,8 +263,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('library-section-bar')), findsNothing);
-      for (final id in ['movie', 'series', 'episode']) {
-        await tester.tap(find.byKey(ValueKey('library-group-$id')));
+      for (final id in ['movie', 'series', 'episode', 'video']) {
+        final card = find.byKey(ValueKey('library-group-$id'));
+        if (id == 'series') {
+          await tester.tap(card);
+        } else {
+          await tester.longPress(card);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('查看详情'));
+        }
         await tester.pumpAndSettle();
         expect(find.byType(ItemDetailScreen), findsOneWidget);
         await tester.pageBack();
@@ -272,13 +279,6 @@ void main() {
         expect(find.byKey(ValueKey('library-group-$id')), findsOneWidget);
       }
 
-      await tester.longPress(find.byKey(const ValueKey('library-group-video')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('查看详情'));
-      await tester.pumpAndSettle();
-      expect(find.byType(ItemDetailScreen), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const ValueKey('library-group-child-folder')),
       );

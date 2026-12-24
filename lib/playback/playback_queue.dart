@@ -79,3 +79,52 @@ class PlaybackQueue {
         : null;
   }
 }
+
+/// The folder supplies pages in its current sort and filter order. Keep the
+/// visited prefix even when watching a video removes it from an unwatched view.
+class FolderPlaybackQueue extends PlaybackQueue {
+  FolderPlaybackQueue({
+    required super.api,
+    required super.initialItems,
+    required bool hasMore,
+    required this.loadPage,
+  }) : _hasMore = hasMore;
+
+  final Future<({List<EmbyItem> videos, bool hasMore})> Function() loadPage;
+  bool _hasMore;
+  Future<void>? _pending;
+  final openedIds = <String>{};
+  String? currentItemId;
+
+  void recordOpened(EmbyItem item) {
+    currentItemId = item.id;
+    openedIds.add(item.id);
+  }
+
+  @override
+  bool get hasDeferredItems => _hasMore;
+
+  @override
+  bool canPotentiallyAdvance(EmbyItem item) =>
+      super.canPotentiallyAdvance(item) || _hasMore;
+
+  Future<void> loadMore() =>
+      _pending ??= _loadMore().whenComplete(() => _pending = null);
+
+  Future<void> _loadMore() async {
+    final before = _items.length;
+    while (_hasMore && _items.length == before) {
+      final page = await loadPage();
+      appendUnique(page.videos);
+      _hasMore = page.hasMore;
+    }
+  }
+
+  @override
+  Future<EmbyItem?> next(EmbyItem item) async {
+    final index = indexOf(item);
+    if (index < 0) return null;
+    if (index + 1 == _items.length && _hasMore) await loadMore();
+    return super.next(item);
+  }
+}

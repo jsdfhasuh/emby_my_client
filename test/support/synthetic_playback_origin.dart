@@ -19,6 +19,7 @@ class SyntheticPlaybackOrigin {
   late final StreamSubscription<HttpRequest> _subscription;
   final requests = <String>[];
   final itemOverrides = <String, Map<String, dynamic>>{};
+  Map<String, dynamic> Function(Uri)? itemsResponse;
   final progressBodies = <Map<String, dynamic>>[];
   final _held = <Completer<void>>[];
   int subtitleStatus = 200;
@@ -234,6 +235,9 @@ class SyntheticPlaybackOrigin {
           progressBodies.add(jsonDecode(body) as Map<String, dynamic>);
         }
         request.response.statusCode = 204;
+      } else if (path.endsWith('/Items') && itemsResponse != null) {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(itemsResponse!(request.uri)));
       } else if (itemId != null &&
           segments.last == itemId &&
           (itemId == 'generated' || itemOverrides.containsKey(itemId))) {

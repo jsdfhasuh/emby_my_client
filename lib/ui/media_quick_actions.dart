@@ -5,15 +5,17 @@ import '../downloads/download_service.dart';
 import '../models/emby_models.dart';
 import '../playback/multipart_media.dart';
 import 'item_detail_screen.dart';
+import 'media_file_info_sheet.dart';
 import 'media_playback_launcher.dart';
 
-enum _Action { play, details, watched, favorite, series, download }
+enum _Action { play, details, fileInfo, watched, favorite, series, download }
 
 Future<void> showMediaQuickActions(
   BuildContext context, {
   required EmbyApi api,
   required EmbyItem item,
   DownloadService? downloads,
+  Future<void> Function()? onPlay,
   Future<void> Function()? onDetails,
   Future<void> Function()? refresh,
 }) async {
@@ -44,6 +46,7 @@ Future<void> showMediaQuickActions(
             row(_Action.play, Icons.play_arrow, '立即播放'),
             if (onDetails != null)
               row(_Action.details, Icons.info_outline, '查看详情'),
+            row(_Action.fileInfo, Icons.description_outlined, '媒体文件信息'),
             row(
               _Action.watched,
               Icons.check_circle_outline,
@@ -75,6 +78,10 @@ Future<void> showMediaQuickActions(
   try {
     switch (action) {
       case _Action.play:
+        if (onPlay != null) {
+          await onPlay();
+          return;
+        }
         await openMediaPlayback(
           context,
           api: api,
@@ -83,6 +90,9 @@ Future<void> showMediaQuickActions(
         );
       case _Action.details:
         await onDetails?.call();
+      case _Action.fileInfo:
+        await showMediaFileInfo(context, api: api, item: item);
+        return;
       case _Action.watched:
         await api.userData.setPlayed(item.id, played: !item.userData.isPlayed);
         await api.multipartHistory.remove(

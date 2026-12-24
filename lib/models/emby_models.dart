@@ -170,6 +170,8 @@ class EmbyItem {
     this.parentId,
     this.path,
     this.container,
+    this.size,
+    this.bitrate,
     this.overview,
     this.seriesName,
     this.seriesId,
@@ -193,6 +195,8 @@ class EmbyItem {
   final String? parentId;
   final String? path;
   final String? container;
+  final int? size;
+  final int? bitrate;
   final String? overview;
   final String? seriesName;
   final String? seriesId;
@@ -288,6 +292,8 @@ class EmbyItem {
       parentId: _trimmedString(json['ParentId']),
       path: json['Path']?.toString(),
       container: json['Container']?.toString(),
+      size: _positiveInt(json['Size']),
+      bitrate: _positiveInt(json['Bitrate'] ?? json['BitRate']),
       overview: json['Overview']?.toString(),
       seriesName: json['SeriesName']?.toString(),
       seriesId: _trimmedString(json['SeriesId']),
@@ -353,6 +359,8 @@ class EmbyItem {
     parentId: parentId,
     path: path,
     container: container,
+    size: size,
+    bitrate: bitrate,
     overview: overview,
     seriesName: seriesName,
     seriesId: seriesId,
@@ -707,7 +715,7 @@ class PlaybackMediaSource {
         path: json['Path']?.toString(),
         protocol: json['Protocol']?.toString(),
         container: json['Container']?.toString(),
-        bitrate: _asInt(json['Bitrate']),
+        bitrate: _asInt(json['Bitrate'] ?? json['BitRate']),
         size: _positiveInt(json['Size']),
         runTimeTicks: _asInt(json['RunTimeTicks']),
         directStreamUrl: json['DirectStreamUrl']?.toString(),

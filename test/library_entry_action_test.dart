@@ -16,14 +16,14 @@ void main() {
         LibraryEntryAction.openDirectory,
       );
     }
-    for (final type in ['Movie', 'Series', 'Episode']) {
+    for (final type in ['Movie', 'Episode', 'Video']) {
       expect(
         resolveLibraryEntryAction(
           LibraryContentProfile.mixed,
           LibraryBrowseScope.directory,
           _item(type),
         ),
-        LibraryEntryAction.openDetail,
+        LibraryEntryAction.playFolderVideo,
       );
     }
     expect(
@@ -36,7 +36,7 @@ void main() {
     );
   });
 
-  test('folder taps and swipes use the same photo and video sequence', () {
+  test('folders separate the photo gallery from the video queue', () {
     for (final profile in [
       LibraryContentProfile.homeVideosAndPhotos,
       LibraryContentProfile.photos,
@@ -59,12 +59,11 @@ void main() {
             resolveLibraryEntryAction(profile, scope, item) ==
             LibraryEntryAction.openPhoto;
         expect(opensViewer, mode.accepts(item));
+        expect(opensViewer, type == 'Photo');
         expect(
-          opensViewer,
-          type == 'Photo' ||
-              type == 'Video' ||
-              (profile == LibraryContentProfile.homeVideosAndPhotos &&
-                  (type == 'Movie' || type == 'Episode')),
+          resolveLibraryEntryAction(profile, scope, _item(type)) ==
+              LibraryEntryAction.playFolderVideo,
+          ['Movie', 'Video', 'Episode'].contains(type),
         );
       }
       expect(

@@ -249,6 +249,45 @@ void main() {
     await api.dispose();
   });
 
+  testWidgets('folder long press loads file information only on demand', (
+    tester,
+  ) async {
+    final browseStarts = <int>[];
+    final detailRequests = <String>[];
+    final api = _pagedApi(
+      browseStarts: browseStarts,
+      detailRequests: detailRequests,
+      failFirstDetail: true,
+    );
+    addTearDown(api.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LibraryBrowseScreen.directory(api: api, view: _folder),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byKey(const ValueKey('library-group-item-0')));
+    await tester.pumpAndSettle();
+    expect(detailRequests, isEmpty);
+    await tester.tap(find.text('媒体文件信息'));
+    await tester.pumpAndSettle();
+    expect(detailRequests, ['item-0']);
+    expect(find.text('完整文件信息加载失败'), findsOneWidget);
+    expect(find.text('/media/item-0.mkv'), findsOneWidget);
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('完整文件信息加载失败'), findsNothing);
+    expect(find.text('item-0.mkv'), findsOneWidget);
+    expect(find.text('/media/item-0.mkv'), findsOneWidget);
+    expect(find.text('1.50 GB'), findsOneWidget);
+    expect(find.byType(ItemDetailScreen), findsNothing);
+    await tester.tap(find.byType(CloseButton).last);
+    await tester.pumpAndSettle();
+    expect(detailRequests, ['item-0', 'item-0']);
+    expect(browseStarts, [0]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'returning from a deeply scrolled folder does not reload the listing',
     (tester) async {
@@ -433,6 +472,7 @@ EmbyApi _sectionApi(List<RequestOptions> requests) {
 EmbyApi _pagedApi({
   required List<int> browseStarts,
   required List<String> detailRequests,
+  bool failFirstDetail = false,
 }) {
   final dio = Dio()
     ..interceptors.add(
@@ -444,11 +484,22 @@ EmbyApi _pagedApi({
           if (detailMatch != null) {
             final id = detailMatch.group(1)!;
             detailRequests.add(id);
+            if (failFirstDetail && detailRequests.length == 1) {
+              handler.reject(DioException(requestOptions: options));
+              return;
+            }
             handler.resolve(
               Response<dynamic>(
                 requestOptions: options,
                 statusCode: 200,
-                data: _pagedItem(int.parse(id.split('-').last)),
+                data: {
+                  ..._pagedItem(int.parse(id.split('-').last)),
+                  'Path': null,
+                  'PartCount': 1,
+                  'MediaSources': [
+                    {'Id': id, 'Size': 1610612736},
+                  ],
+                },
               ),
             );
             return;
@@ -503,6 +554,7 @@ EmbyApi _pagedApi({
 Map<String, dynamic> _pagedItem(int index) => {
   'Id': 'item-$index',
   'Name': '影片 $index',
+  'Path': '/media/item-$index.mkv',
   'Type': 'Video',
   'MediaType': 'Video',
   'ImageTags': const <String, String>{},

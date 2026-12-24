@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../core/media_file_size.dart';
 import '../../data/emby_api.dart';
 import '../../downloads/download_models.dart';
 import '../../downloads/download_service.dart';
@@ -133,7 +134,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             '缓存检查完成：${available.length} 个可用，'
             '$invalidated 个需重新下载，$digestChecked 个通过摘要校验，'
             '$basicChecked 个无摘要（仅检查文件头和大小）；清理 $removedFiles 个残留文件'
-            '${reclaimedBytes > 0 ? '（${_formatBytes(reclaimedBytes)}）' : ''}',
+            '${reclaimedBytes > 0 ? '（${formatMediaFileSize(reclaimedBytes)}）' : ''}',
           ),
         ),
       );
@@ -163,7 +164,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         title: const Text('清空下载缓存？'),
         content: Text(
           '将删除 ${tasks.length} 个离线文件或下载任务，'
-          '预计释放 ${_formatBytes(estimatedBytes)}。此操作无法撤销。',
+          '预计释放 ${formatMediaFileSize(estimatedBytes)}。此操作无法撤销。',
         ),
         actions: [
           TextButton(
@@ -186,7 +187,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ? '已提交清理 ${report.requestedTasks} 项，'
                 '${report.failedTasks} 项失败'
           : '已提交清理 ${report.requestedTasks} 项，'
-                '预计释放 ${_formatBytes(report.estimatedBytes)}';
+                '预计释放 ${formatMediaFileSize(report.estimatedBytes)}';
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(message)));
@@ -265,7 +266,7 @@ class _DownloadStorageSummary extends StatelessWidget {
     return ListTile(
       dense: true,
       leading: const Icon(Icons.storage_outlined),
-      title: Text('媒体文件占用 ${_formatBytes(mediaBytes)}'),
+      title: Text('媒体文件占用 ${formatMediaFileSize(mediaBytes)}'),
       subtitle: Text(
         [
           '$completed 个可离线播放',
@@ -438,11 +439,11 @@ IconData _statusIcon(DownloadStatus status) => switch (status) {
 };
 
 String _statusText(DownloadTaskRecord task) {
-  final bytes = _formatBytes(task.downloadedBytes);
+  final bytes = formatMediaFileSize(task.downloadedBytes);
   final total = task.expectedBytes;
   final size = total == null || total <= 0
       ? bytes
-      : '$bytes / ${_formatBytes(total)}';
+      : '$bytes / ${formatMediaFileSize(total)}';
   return switch (task.status) {
     DownloadStatus.queued => '等待下载 · $size',
     DownloadStatus.running => '正在下载 · $size',
@@ -495,12 +496,3 @@ String _friendlyError(String? code) => switch (code) {
   'processInterrupted' => '应用退出后已暂停',
   _ => '下载失败',
 };
-
-String _formatBytes(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-}

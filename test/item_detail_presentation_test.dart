@@ -163,6 +163,69 @@ void main() {
     expect(first.audio, 'FLAC');
   });
 
+  test(
+    'file information uses item fields and never exposes signed source URLs',
+    () {
+      final item = EmbyItem.fromJson({
+        'Id': 'media',
+        'Name': '示例',
+        'Type': 'Movie',
+        'Path': r'\\server\电影\示例.strm',
+        'Container': 'strm',
+        'Size': '242',
+        'BitRate': 7500000,
+        'RunTimeTicks': 36610000000,
+        'MediaSources': [
+          {
+            'Id': 'main',
+            'Name': 'https://user:secret@example.test/video',
+            'Path': 'https://example.test/secret/video.mkv?signature=secret',
+            'DirectStreamUrl': '/video?api_key=secret',
+          },
+        ],
+        'MediaStreams': [
+          {
+            'Type': 'Video',
+            'Codec': 'hevc',
+            'Width': 3840,
+            'Height': 2160,
+            'AverageFrameRate': '23.976',
+            'BitDepth': 10,
+            'VideoRange': 'HDR10',
+          },
+        ],
+      });
+      expect(mediaFileInfoForItem(item.copyWith(partCount: 1)), {
+        '文件名': '示例.strm',
+        '文件路径': r'\\server\电影\示例.strm',
+        '文件大小': '242 B',
+        '封装格式': 'STRM',
+        '总码率': '7.5 Mbps',
+        '时长': '1:01:01',
+        '视频': 'HEVC · 3840×2160 · 23.976 fps · 10 bit · HDR10',
+      });
+      expect(technicalPresentationForItem(item).source, isNull);
+      expect(mediaFileInfoForItem(_item()), isEmpty);
+    },
+  );
+
+  test('a different version does not inherit the main file or its tracks', () {
+    final item = EmbyItem.fromJson({
+      'Id': 'main',
+      'Path': '/movies/main.mkv',
+      'Size': 500,
+      'MediaStreams': [
+        {'Type': 'Audio', 'Codec': 'opus'},
+      ],
+      'MediaSources': [
+        {'Id': 'main'},
+        {'Id': 'alternate', 'Container': 'mp4'},
+      ],
+    });
+    expect(mediaFileInfoForItem(item)['音轨'], 'OPUS');
+    expect(mediaFileInfoForItem(item, sourceId: 'alternate'), {'封装格式': 'MP4'});
+  });
+
   test('missing technical fields stay hidden', () {
     final presentation = technicalPresentationForItem(
       _item(mediaSources: [_source(id: 'source', playable: true)]),

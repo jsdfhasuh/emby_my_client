@@ -113,6 +113,41 @@ void main() {
     await api.dispose();
   });
 
+  testWidgets(
+    'file info starts on the playable version and inspects others independently',
+    (tester) async {
+      final api = await _pumpDetail(
+        tester,
+        viewport: const Size(1024, 768),
+        textScale: 2,
+        artwork: _ArtworkCase.none,
+        capabilities: PlatformCapabilities.ipad,
+      );
+      addTearDown(api.dispose);
+      final action = find.text('媒体文件信息');
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('主片.mkv'), findsOneWidget);
+      expect(
+        find.textContaining('AAC · 2 声道 · eng\nEAC3 · 5.1 · zho · 默认'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('English · eng · SRT · 外挂'), findsOneWidget);
+      await tester.tap(find.text('版本 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('主片.mkv'), findsNothing);
+      expect(find.text('备用.avi'), findsOneWidget);
+      expect(find.textContaining('AAC · 2 声道 · eng'), findsNothing);
+      await tester.tap(find.byType(CloseButton).last);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('主片.mkv'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('ambient detail omits cast section when cast is absent', (
     tester,
   ) async {
@@ -311,6 +346,7 @@ Map<String, dynamic> _detailItemJson(
     {
       'Id': 'unplayable',
       'Name': '不可播放版本',
+      'Path': r'D:\电影\备用.avi',
       'Container': 'avi',
       'SupportsDirectPlay': false,
       'SupportsDirectStream': false,
@@ -319,6 +355,7 @@ Map<String, dynamic> _detailItemJson(
     {
       'Id': 'main',
       'Name': '主版本',
+      'Path': '/movies/主片.mkv',
       'Container': 'mkv',
       'Bitrate': 8500000,
       'SupportsDirectPlay': true,

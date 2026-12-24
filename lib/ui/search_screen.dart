@@ -553,6 +553,7 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ),
         );
+      case LibraryEntryAction.playFolderVideo:
       case LibraryEntryAction.openDetail:
         await Navigator.of(context).push(
           MaterialPageRoute(

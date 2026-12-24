@@ -56,6 +56,7 @@ import 'widgets/horizontal_seek_preview_overlay.dart';
 import 'widgets/playback_timeline.dart';
 import 'widgets/multipart_options.dart';
 import 'widgets/media_widgets.dart';
+import 'widgets/player_queue_list.dart';
 import 'widgets/player_stats_overlay.dart';
 import '../playback/track_mapper.dart';
 import '../realtime/emby_event.dart';
@@ -270,7 +271,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _seekedToEnd = false;
   final _viewport = VideoViewportTransformController();
   PlayerDragMode _dragMode = PlayerDragMode.idle;
+  Offset? _touchOrigin;
   Offset? _gestureOrigin;
+  Offset _videoSwipe = Offset.zero;
   double _gestureScale = 1;
   double _lastPinchScale = 1;
   Size _videoViewport = Size.zero;
@@ -536,6 +539,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _startCurrentItem() async {
+    if (_queue case final FolderPlaybackQueue folder) {
+      folder.recordOpened(_logicalItem);
+    }
     final offlineItem = _currentOfflineItem;
     final downloads = widget.downloads;
     late final PlaybackController controller;
@@ -1606,7 +1612,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (width <= 0 || !PlayerGestureArbiter.accepts(position, _videoViewport)) {
       return;
     }
-    if (position.dx >= width * .3 && position.dx <= width * .7) {
+    if (PlayerGestureArbiter.inCenter(position, _videoViewport)) {
       unawaited(_togglePlay());
       return;
     }
@@ -1631,9 +1637,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _onScaleStart(ScaleStartDetails details) {
     _gestureScale = _viewport.scale;
     _lastPinchScale = 1;
-    _gestureOrigin = details.localFocalPoint;
-    _dragMode =
-        PlayerGestureArbiter.accepts(details.localFocalPoint, _videoViewport)
+    // ScaleStart can arrive after the first movement, even with down behavior.
+    final origin = details.pointerCount == 1
+        ? _touchOrigin ?? details.localFocalPoint
+        : details.localFocalPoint;
+    _gestureOrigin = origin;
+    _videoSwipe = Offset.zero;
+    _dragMode = PlayerGestureArbiter.accepts(origin, _videoViewport)
         ? PlayerDragMode.idle
         : PlayerDragMode.blocked;
   }
@@ -1656,6 +1666,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         delta: details.localFocalPoint - origin,
         zoomed: _viewport.isZoomed,
         pinching: pinching,
+        inCenter: PlayerGestureArbiter.inCenter(origin, _videoViewport),
       );
       final start = DragStartDetails(
         localPosition: origin,
@@ -1674,6 +1685,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _onHorizontalDragUpdate(update);
       case PlayerDragMode.adjust:
         _onVerticalDragUpdate(update);
+      case PlayerDragMode.changeVideo:
+        _videoSwipe = details.localFocalPoint - origin;
       case PlayerDragMode.viewport:
         if (pinching) _lastPinchScale = details.scale;
         setState(
@@ -1698,6 +1711,23 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
       case PlayerDragMode.adjust:
         _onVerticalDragEnd(DragEndDetails(velocity: details.velocity));
+      case PlayerDragMode.changeVideo:
+        if (details.pointerCount == 0 &&
+            !_controlsLocked &&
+            !_playerPanelOpen &&
+            !_playbackResourcesReleased &&
+            PlayerGestureArbiter.commitsVideoSwipe(
+              _videoSwipe,
+              _videoViewport,
+            )) {
+          if (_videoSwipe.dy < 0) {
+            if (_queue.canPotentiallyAdvance(_logicalItem)) {
+              unawaited(_playNext());
+            }
+          } else {
+            unawaited(_playPrevious());
+          }
+        }
       case PlayerDragMode.viewport:
         if (!_viewport.isZoomed) setState(_viewport.reset);
       case PlayerDragMode.idle || PlayerDragMode.blocked:
@@ -1728,7 +1758,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _onVerticalDragStart(DragStartDetails details) {
     if (_controlsLocked || details.localPosition.dy < 32) return;
     _verticalDragIsBrightness =
-        details.localPosition.dx < MediaQuery.sizeOf(context).width / 2;
+        details.localPosition.dx < _videoViewport.width / 2;
     if (_verticalDragIsBrightness
         ? !_safeSystemControls.brightnessAvailable
         : !_safeSystemControls.volumeAvailable) {
@@ -1870,7 +1900,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       setState(() => _showSkipIntro = showSkipIntro);
     }
 
-    if (!_allowAutomaticAdvance ||
+    // Folder clips can be shorter than the episode countdown. Play them
+    // through to completion unless the user explicitly changes video.
+    if (_queue is FolderPlaybackQueue ||
+        !_allowAutomaticAdvance ||
         _seeking ||
         _uiSeekPending ||
         _nextCountdown != null ||
@@ -2170,8 +2203,19 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _playPrevious() async {
+    if (_switchingItem ||
+        _resolvingOuterQueue ||
+        _playerSessionCoordinator.isShutdown) {
+      return;
+    }
     final previous = _queue.previous(_logicalItem);
-    if (previous != null) await _openOuterItem(previous);
+    if (previous == null) return;
+    _resolvingOuterQueue = true;
+    try {
+      await _openOuterItem(previous);
+    } finally {
+      _resolvingOuterQueue = false;
+    }
   }
 
   Future<void> _openOuterItem(EmbyItem item, {bool automatic = false}) async {
@@ -2383,6 +2427,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             _horizontalScrubSession?.cancel();
             _horizontalScrubSession = null;
             _seeking = false;
+            _gestureOrigin = null;
+            _dragMode = PlayerDragMode.idle;
             _viewport.reset();
             _heldRate = null;
             _videoAspect = null;
@@ -2806,44 +2852,20 @@ class _PlayerScreenState extends State<PlayerScreen>
         child: SafeArea(
           child: Column(
             children: [
-              const ListTile(title: Text('选集 / 队列')),
+              ListTile(
+                title: Text(_queue is FolderPlaybackQueue ? '视频列表' : '选集 / 队列'),
+              ),
               Expanded(
-                child: ListView.builder(
-                  itemCount:
-                      _queue.items.length +
-                      (_queue.canPotentiallyAdvance(_logicalItem) ? 1 : 0),
-                  itemBuilder: (context, index) {
-                    if (index == _queue.items.length) {
-                      return ListTile(
-                        leading: const Icon(Icons.skip_next),
-                        title: const Text('下一项'),
-                        onTap: () {
-                          _dismissPanel(panelContext);
-                          unawaited(_playNext());
-                        },
-                      );
-                    }
-                    final item = _queue.items[index];
-                    return ListTile(
-                      selected: item.id == _logicalItem.id,
-                      leading: SizedBox(
-                        width: 65,
-                        child: EmbyImage(
-                          request: widget.api.imageRequest(item, maxWidth: 240),
-                        ),
-                      ),
-                      title: Text(item.name),
-                      subtitle: Text(item.subtitle),
-                      trailing: item.userData.isPlayed
-                          ? const Icon(Icons.check)
-                          : null,
-                      onTap: item.id == _logicalItem.id
-                          ? null
-                          : () {
-                              selected = item;
-                              _dismissPanel(panelContext);
-                            },
-                    );
+                child: PlayerQueueList(
+                  queue: _queue,
+                  current: _logicalItem,
+                  onSelected: (item) {
+                    selected = item;
+                    _dismissPanel(panelContext);
+                  },
+                  onNext: () {
+                    _dismissPanel(panelContext);
+                    unawaited(_playNext());
                   },
                 ),
               ),
@@ -3603,7 +3625,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     if (side == null && _viewport.isZoomed) {
                       _viewport.constrain(_videoViewport, _displayedVideoSize);
                     }
-                    return GestureDetector(
+                    final gestures = GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       dragStartBehavior: DragStartBehavior.down,
                       onTap: _toggleControls,
@@ -3765,6 +3787,18 @@ class _PlayerScreenState extends State<PlayerScreen>
                           ],
                         ],
                       ),
+                    );
+                    return Listener(
+                      onPointerDown: (event) =>
+                          _touchOrigin = event.localPosition,
+                      onPointerUp: (_) => _touchOrigin = null,
+                      onPointerCancel: (_) {
+                        _touchOrigin = null;
+                        if (_dragMode == PlayerDragMode.changeVideo) {
+                          _dragMode = PlayerDragMode.blocked;
+                        }
+                      },
+                      child: gestures,
                     );
                   },
                 ),
@@ -4243,6 +4277,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                     ),
                   ),
+                  if (_queue is FolderPlaybackQueue &&
+                      (_multipart == null || _videoViewport.width >= 400))
+                    headerAction('视频列表', Icons.playlist_play, _showOuterQueue),
                   if (_multipart case final parts?)
                     headerAction(
                       parts.single
@@ -4301,7 +4338,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    tooltip: _multipart == null ? '上一集' : '上一段',
+                    tooltip: _multipart != null
+                        ? '上一段'
+                        : _queue is FolderPlaybackQueue
+                        ? '上一个视频'
+                        : '上一集',
                     iconSize: 28,
                     onPressed: parts != null
                         ? (parts.index > 0
@@ -4342,7 +4383,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ),
                   const SizedBox(width: 8),
                   IconButton(
-                    tooltip: _multipart == null ? '下一集' : '下一段',
+                    tooltip: _multipart != null
+                        ? '下一段'
+                        : _queue is FolderPlaybackQueue
+                        ? '下一个视频'
+                        : '下一集',
                     iconSize: 28,
                     onPressed: parts != null
                         ? (parts.hasNext
@@ -4446,7 +4491,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         0,
       ),
       items: [
-        if (_queue.items.length > 1 || _queue.hasDeferredItems)
+        if (_queue is FolderPlaybackQueue)
+          entry('视频列表', _showOuterQueue)
+        else if (_queue.items.length > 1 || _queue.hasDeferredItems)
           entry('选集', _showOuterQueue),
         entry(
           '播放速度 ${_playerRateLabel(_sessionPlaybackRate)}',

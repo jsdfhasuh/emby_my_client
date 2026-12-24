@@ -20,6 +20,7 @@ import '../realtime/realtime_refresh_binding.dart';
 import 'home_shell_navigation.dart';
 import 'person_detail_screen.dart';
 import 'player_screen.dart';
+import 'media_file_info_sheet.dart';
 import 'media_playback_launcher.dart';
 import 'media_quick_actions.dart';
 import 'multipart_playback_options_data.dart';
@@ -576,7 +577,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   }) {
     final size = MediaQuery.sizeOf(context);
     final posterWidth = (size.width * 0.25).clamp(220.0, 320.0);
-    final technical = technicalPresentationForItem(item);
+    final technical = technicalPresentationForItem(
+      item,
+      sourceId: _sourceSelections[item.id],
+    );
     final estimatedEnd = estimatedPlaybackEndAt(
       item,
       widget.now?.call() ?? DateTime.now(),
@@ -722,7 +726,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
     required EmbyImageRequest? poster,
   }) {
     final heroHeight = _heroHeight(context);
-    final technical = technicalPresentationForItem(item);
+    final technical = technicalPresentationForItem(
+      item,
+      sourceId: _sourceSelections[item.id],
+    );
     final navigationActions = widget.navigationActions;
     final wide = navigationActions != null && usesWideHomeNavigation(context);
     final hero = Stack(
@@ -1474,6 +1481,18 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
           )
         else
           _buildDownloadAction(item, filled: true),
+        if (item.isPlayable)
+          TextButton.icon(
+            onPressed: () => showMediaFileInfo(
+              context,
+              api: widget.api,
+              item: widget.initialItem,
+              details: item,
+              sourceId: _sourceSelections[item.id],
+            ),
+            icon: const Icon(Icons.description_outlined),
+            label: const Text('媒体文件信息'),
+          ),
         if (updating)
           const SizedBox.square(
             dimension: 22,
@@ -1484,11 +1503,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
   }
 
   Future<void> _showInitialStreams(EmbyItem item) async {
-    var source =
-        item.mediaSources
-            .where((value) => value.id == _sourceSelections[item.id])
-            .firstOrNull ??
-        item.mediaSources.first;
+    var source = detailMediaSource(
+      item.mediaSources,
+      sourceId: _sourceSelections[item.id],
+    )!;
     var audio = _audioSelections[item.id];
     final chosen = await showModalBottomSheet<(String, int?)>(
       context: context,
@@ -1670,9 +1688,19 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> with RouteAware {
                 _toggleFavorite(episode);
               case _UserDataAction.played:
                 _togglePlayed(episode);
+              case _UserDataAction.fileInfo:
+                showMediaFileInfo(context, api: widget.api, item: episode);
             }
           },
           itemBuilder: (context) => [
+            const PopupMenuItem(
+              value: _UserDataAction.fileInfo,
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.description_outlined),
+                title: Text('媒体文件信息'),
+              ),
+            ),
             PopupMenuItem(
               value: _UserDataAction.favorite,
               child: ListTile(
@@ -1869,7 +1897,7 @@ String _clockLabel(DateTime value) =>
     '${value.hour.toString().padLeft(2, '0')}:'
     '${value.minute.toString().padLeft(2, '0')}';
 
-enum _UserDataAction { favorite, played }
+enum _UserDataAction { favorite, played, fileInfo }
 
 class _ItemDetailLoadError extends StatelessWidget {
   const _ItemDetailLoadError({required this.onRetry});

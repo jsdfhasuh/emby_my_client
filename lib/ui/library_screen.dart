@@ -1097,6 +1097,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   int? _pendingLocalScanRestoreGeneration;
   int? _pendingLocalScanRestoreToken;
   bool _preparingPlaybackQueue = false;
+  bool _openingFolderVideo = false;
   late LibraryViewSession _viewSession;
   late int _viewRevision;
   bool _loadingDensity = false;
@@ -2897,6 +2898,71 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     }
   }
 
+  Future<void> _playFolderVideo(EmbyItem item) async {
+    if (_openingFolderVideo) return;
+    final api = widget.api;
+    final state = _state;
+    final folderId = widget.view.id;
+    var cursor = _nextStartIndex;
+    var active = true;
+    bool sameFolder() =>
+        mounted &&
+        api.isSessionActive &&
+        widget.view.id == folderId &&
+        _state == state;
+    const end = (videos: <EmbyItem>[], hasMore: false);
+    final queue = FolderPlaybackQueue(
+      api: api,
+      initialItems: _displayItems.where(isFolderVideo).toList(),
+      hasMore: _hasMore,
+      loadPage: () async {
+        if (!active || !sameFolder()) return end;
+        if (_isReloadingCurrentGeneration) await _activeReload;
+        if (!active || !sameFolder()) return end;
+        // The grid may already have loaded the next page while opening.
+        if (_nextStartIndex <= cursor && _hasMore) {
+          final before = _nextStartIndex;
+          await _loadMore();
+          if (!active || !sameFolder()) return end;
+          if (_loadFailed || (_hasMore && _nextStartIndex <= before)) {
+            throw const LibraryPaginationStalled();
+          }
+        }
+        cursor = _nextStartIndex;
+        return (
+          videos: _items.where(isFolderVideo).toList(),
+          hasMore: _hasMore,
+        );
+      },
+    );
+    _openingFolderVideo = true;
+    try {
+      await openMediaPlayback(
+        context,
+        api: api,
+        item: item,
+        downloads: widget.downloads,
+        queue: queue,
+      );
+    } on EmbyApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } finally {
+      active = false;
+      _openingFolderVideo = false;
+    }
+    if (!sameFolder() || queue.openedIds.isEmpty) return;
+    try {
+      await _refreshUserData(queue.openedIds);
+    } catch (error, stackTrace) {
+      _reportUserDataRefreshFailure(error, stackTrace);
+    }
+    if (sameFolder()) _scheduleViewerPositionRestore(queue.currentItemId);
+  }
+
   void _selectMore(_LibraryMoreAction action) {
     switch (action) {
       case _LibraryMoreAction.refresh:
@@ -3111,6 +3177,8 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
           ),
         );
         _syncViewDensity();
+      case LibraryEntryAction.playFolderVideo:
+        await _playFolderVideo(item);
       case LibraryEntryAction.openDetail:
         await _openDetails(item);
         if (!mounted) return;
@@ -3510,18 +3578,20 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     _syncViewDensity();
   }
 
-  Future<void> _showQuickActions(EmbyItem item) => showMediaQuickActions(
-    context,
-    api: widget.api,
-    item: item,
-    downloads: widget.downloads,
-    onDetails:
+  Future<void> _showQuickActions(EmbyItem item) {
+    final folderVideo =
         resolveLibraryEntryAction(widget.profile, _state.scope, item) ==
-            LibraryEntryAction.openPhoto
-        ? () => _openDetails(item)
-        : null,
-    refresh: () => _refreshUserData([item.id]),
-  );
+        LibraryEntryAction.playFolderVideo;
+    return showMediaQuickActions(
+      context,
+      api: widget.api,
+      item: item,
+      downloads: widget.downloads,
+      onPlay: folderVideo ? () => _playFolderVideo(item) : null,
+      onDetails: folderVideo ? () => _openDetails(item) : null,
+      refresh: () => _refreshUserData([item.id]),
+    );
+  }
 
   Widget _directoryBreadcrumbs() => SingleChildScrollView(
     key: const ValueKey('library-directory-breadcrumbs'),
