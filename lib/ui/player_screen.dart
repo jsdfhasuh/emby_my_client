@@ -1409,12 +1409,19 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (_pipController.isActive) return;
       _setTrickplayPreviewEnabled(false);
       if (_settings.backgroundAudio) return;
-      if (_pipController.isEntering ||
+      // Android can briefly lose focus while rotating, in between pointer-up
+      // and the play/pause callback. A real background transition sends paused.
+      final androidFocusChange =
+          state == AppLifecycleState.inactive &&
+          _capabilities.platformName == 'android';
+      if (androidFocusChange ||
+          _pipController.isEntering ||
           (_settings.autoPictureInPicture &&
               _playing &&
               _capabilities.supportsPictureInPicture)) {
         _scheduleBackgroundPause();
       } else {
+        _backgroundDecision?.cancel();
         final controller = _playbackController;
         if (controller != null) unawaited(controller.pauseForLifecycle());
       }

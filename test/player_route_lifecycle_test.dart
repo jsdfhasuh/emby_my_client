@@ -425,6 +425,40 @@ void main() {
     },
   );
 
+  testWidgets('Android rotation during a pause tap keeps the user intent', (
+    tester,
+  ) async {
+    final fixture = await _mount(
+      tester,
+      capabilities: PlatformCapabilities.android,
+      chrome: _OrientationChrome(),
+      size: const Size(390, 844),
+    );
+    final engine = await fixture.open(tester);
+    engine.params.add(const VideoParams(w: 1920, h: 1080));
+    final pause = find.byKey(const ValueKey('player-play-pause'));
+    await tester.tap(pause);
+    // Android can briefly lose focus after pointer-up, before Flutter
+    // resolves the single tap against the video double-tap recognizer.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(engine.isPlaying, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _flush(tester);
+    expect(engine.isPlaying, isFalse);
+
+    await tester.tap(pause);
+    await _flush(tester);
+    expect(engine.isPlaying, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(engine.isPlaying, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _flush(tester);
+    await _close(tester);
+  });
+
   testWidgets(
     'Android restores landscape only after PiP and background both end',
     (tester) async {
