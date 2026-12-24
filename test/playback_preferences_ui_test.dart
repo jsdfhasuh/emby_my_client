@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/playback/cache/playback_cache_storage.dart';
+import 'package:emby_my_client/playback/playback_settings.dart';
 import 'package:emby_my_client/playback/playback_settings_repository.dart';
 import 'package:emby_my_client/playback/seek_preview_mode.dart';
 import 'package:emby_my_client/settings/library_category_settings.dart';
@@ -14,7 +15,8 @@ void main() {
   testWidgets('playback preferences load and save account settings', (
     tester,
   ) async {
-    final repository = PlaybackSettingsRepository(storage: _MemoryStorage());
+    final storage = _MemoryStorage();
+    final repository = PlaybackSettingsRepository(storage: storage);
     await repository.load(_session);
     await repository.patch(
       _session,
@@ -49,6 +51,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('60 秒').last);
     await tester.pumpAndSettle();
+    final direction = find.byKey(const ValueKey('playback-orientation'));
+    await tester.ensureVisible(direction);
+    await tester.pumpAndSettle();
+    expect(find.text('自动方向'), findsOneWidget);
+    await tester.tap(direction);
+    await tester.pumpAndSettle();
+    expect(find.text('横屏'), findsOneWidget);
+    await tester.tap(find.text('竖屏').last);
+    await tester.pumpAndSettle();
+    expect(
+      (await repository.load(_session)).settings.orientation,
+      PlaybackOrientation.automatic,
+    );
     final yellow = find.byKey(
       const ValueKey('playback-subtitle-color-4294967040'),
     );
@@ -63,8 +78,18 @@ void main() {
     expect(saved.horizontalSwipeSeekSpanSeconds, 300);
     expect(saved.seekPreviewMode, SeekPreviewMode.off);
     expect(saved.playbackRate, 1.5);
+    expect(saved.orientation, PlaybackOrientation.portrait);
     expect(saved.subtitleColor, 0xFFFFFF00);
     expect(find.text('已保存，将从下次播放生效'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpPreferences(
+      tester,
+      repository: PlaybackSettingsRepository(storage: storage),
+    );
+    expect(
+      find.descendant(of: direction, matching: find.text('竖屏')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('main settings opens playback preferences as a second level', (

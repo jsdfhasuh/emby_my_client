@@ -4,6 +4,15 @@ import 'seek_preview_mode.dart';
 
 const playbackSeekStepSecondsOptions = <int>[5, 10, 15, 30, 60];
 
+enum PlaybackOrientation {
+  automatic('自动方向'),
+  landscape('横屏'),
+  portrait('竖屏');
+
+  const PlaybackOrientation(this.label);
+  final String label;
+}
+
 class PlaybackSettings {
   const PlaybackSettings({
     this.maxStreamingBitrate = 120000000,
@@ -13,6 +22,7 @@ class PlaybackSettings {
     this.seekPreviewMode = SeekPreviewMode.serverOnly,
     this.playbackRate = 1,
     this.videoFit = 'contain',
+    this.orientation = PlaybackOrientation.automatic,
     this.subtitleDelayMilliseconds = 0,
     this.audioDelayMilliseconds = 0,
     this.subtitleFontSize = 42,
@@ -31,6 +41,7 @@ class PlaybackSettings {
   final SeekPreviewMode seekPreviewMode;
   final double playbackRate;
   final String videoFit;
+  final PlaybackOrientation orientation;
   final int subtitleDelayMilliseconds;
   final int audioDelayMilliseconds;
   final double subtitleFontSize;
@@ -60,6 +71,7 @@ class PlaybackSettings {
     SeekPreviewMode? seekPreviewMode,
     double? playbackRate,
     String? videoFit,
+    PlaybackOrientation? orientation,
     int? subtitleDelayMilliseconds,
     int? audioDelayMilliseconds,
     double? subtitleFontSize,
@@ -79,6 +91,7 @@ class PlaybackSettings {
     seekPreviewMode: (seekPreviewMode ?? this.seekPreviewMode).normalized,
     playbackRate: playbackRate ?? this.playbackRate,
     videoFit: videoFit ?? this.videoFit,
+    orientation: orientation ?? this.orientation,
     subtitleDelayMilliseconds:
         subtitleDelayMilliseconds ?? this.subtitleDelayMilliseconds,
     audioDelayMilliseconds:
@@ -104,6 +117,12 @@ class PlaybackSettings {
     seekPreviewMode: seekPreviewModeFromJson(json['seekPreviewMode']),
     playbackRate: _asDouble(json['playbackRate']) ?? 1,
     videoFit: json['videoFit']?.toString() ?? 'contain',
+    orientation: switch (json['orientation']) {
+      'portrait' => PlaybackOrientation.portrait,
+      'landscape' => PlaybackOrientation.landscape,
+      null when json['forceLandscape'] == true => PlaybackOrientation.landscape,
+      _ => PlaybackOrientation.automatic,
+    },
     subtitleDelayMilliseconds: _asInt(json['subtitleDelayMilliseconds']) ?? 0,
     audioDelayMilliseconds: _asInt(json['audioDelayMilliseconds']) ?? 0,
     subtitleFontSize: _asDouble(json['subtitleFontSize']) ?? 42,
@@ -125,6 +144,7 @@ class PlaybackSettings {
     'seekPreviewMode': seekPreviewMode.normalized.name,
     'playbackRate': playbackRate,
     'videoFit': videoFit,
+    'orientation': orientation.name,
     'subtitleDelayMilliseconds': subtitleDelayMilliseconds,
     'audioDelayMilliseconds': audioDelayMilliseconds,
     'subtitleFontSize': subtitleFontSize,

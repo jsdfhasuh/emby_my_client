@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:emby_my_client/platform/platform_capabilities.dart';
 import 'package:emby_my_client/core/player_diagnostics.dart';
 import 'package:emby_my_client/playback/sleep_timer_controller.dart';
@@ -116,7 +118,7 @@ void main() {
     expect(pauses, 3);
   });
 
-  test('iPad playback enters immersive landscape in order', () async {
+  test('immersive playback leaves rotation to the saved preference', () async {
     final chrome = _FakePlayerSystemChrome();
     final controller = DefaultPlayerSystemUiController(
       capabilities: PlatformCapabilities.ipad,
@@ -125,9 +127,27 @@ void main() {
 
     await controller.enterPlayback();
 
+    expect(chrome.operations, ['ui:${SystemUiMode.immersiveSticky}']);
+    await controller.applyVideoOrientation(portrait: false);
+    expect(chrome.operations.last, 'orient:landscapeLeft,landscapeRight');
+  });
+
+  test('a late immersive reply cannot override portrait playback', () async {
+    final immersive = Completer<void>();
+    final chrome = _FakePlayerSystemChrome()..uiReply = immersive.future;
+    final controller = DefaultPlayerSystemUiController(
+      capabilities: PlatformCapabilities.android,
+      chrome: chrome,
+    );
+
+    final entering = controller.enterPlayback();
+    await controller.applyVideoOrientation(portrait: true);
+    immersive.complete();
+    await entering;
+
     expect(chrome.operations, [
       'ui:${SystemUiMode.immersiveSticky}',
-      'orient:landscapeLeft,landscapeRight',
+      'orient:portraitUp',
     ]);
   });
 
@@ -249,6 +269,7 @@ void main() {
 
 class _FakePlayerSystemChrome implements PlayerSystemChrome {
   final operations = <String>[];
+  Future<void>? uiReply;
   bool failUi = false;
   bool failOrientation = false;
 
@@ -256,6 +277,7 @@ class _FakePlayerSystemChrome implements PlayerSystemChrome {
   Future<void> setEnabledSystemUIMode(SystemUiMode mode) async {
     operations.add('ui:$mode');
     if (failUi) throw StateError('system UI fixture');
+    await uiReply;
   }
 
   @override

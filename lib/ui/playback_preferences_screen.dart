@@ -125,6 +125,7 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
           seekPreviewMode: _settings.seekPreviewMode,
           playbackRate: _settings.playbackRate,
           videoFit: _settings.videoFit,
+          orientation: _settings.orientation,
           subtitleDelayMilliseconds: _settings.subtitleDelayMilliseconds,
           audioDelayMilliseconds: _settings.audioDelayMilliseconds,
           subtitleFontSize: _settings.subtitleFontSize,
@@ -202,7 +203,7 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _sectionTitle(context, '画质'),
+                        _sectionTitle(context, '画质与方向'),
                         _responsiveFields([
                           _dropdown<int>(
                             key: const ValueKey('playback-bitrate'),
@@ -213,6 +214,19 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
                             onChanged: (value) => _update(
                               _settings.copyWith(maxStreamingBitrate: value),
                             ),
+                          ),
+                          _dropdown<PlaybackOrientation>(
+                            key: const ValueKey('playback-orientation'),
+                            label: '屏幕方向',
+                            icon: Icons.screen_rotation_outlined,
+                            value: _settings.orientation,
+                            options: [
+                              for (final mode in PlaybackOrientation.values)
+                                (mode, mode.label),
+                            ],
+                            helperText: '自动方向根据视频的宽高比切换',
+                            onChanged: (value) =>
+                                _update(_settings.copyWith(orientation: value)),
                           ),
                         ]),
                         const SizedBox(height: 28),
@@ -500,5 +514,5 @@ String playbackPreferencesSummary(PlaybackSettings settings) {
       .firstOrNull
       ?.$2;
   return '${bitrate ?? '自定义画质'} · ${rate ?? '${settings.playbackRate}×'} · '
-      '双击 ${settings.seekBackwardSeconds}/${settings.seekForwardSeconds} 秒';
+      '${settings.orientation.label} · 双击 ${settings.seekBackwardSeconds}/${settings.seekForwardSeconds} 秒';
 }

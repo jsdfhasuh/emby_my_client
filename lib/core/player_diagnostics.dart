@@ -39,6 +39,7 @@ enum PlayerExitReason {
 
 enum PlayerOrientationPolicy {
   landscapePlayback('landscape_playback'),
+  portraitPlayback('portrait_playback'),
   systemDefault('system_default'),
   androidPortraitDefault('android_portrait_default');
 

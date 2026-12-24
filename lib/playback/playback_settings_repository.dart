@@ -52,6 +52,7 @@ class PlaybackSettingsPatch {
     this.seekPreviewMode,
     this.playbackRate,
     this.videoFit,
+    this.orientation,
     this.subtitleDelayMilliseconds,
     this.audioDelayMilliseconds,
     this.subtitleFontSize,
@@ -70,6 +71,7 @@ class PlaybackSettingsPatch {
   final SeekPreviewMode? seekPreviewMode;
   final double? playbackRate;
   final String? videoFit;
+  final PlaybackOrientation? orientation;
   final int? subtitleDelayMilliseconds;
   final int? audioDelayMilliseconds;
   final double? subtitleFontSize;
@@ -88,6 +90,7 @@ class PlaybackSettingsPatch {
     seekPreviewMode: seekPreviewMode,
     playbackRate: playbackRate,
     videoFit: videoFit,
+    orientation: orientation,
     subtitleDelayMilliseconds: subtitleDelayMilliseconds,
     audioDelayMilliseconds: audioDelayMilliseconds,
     subtitleFontSize: subtitleFontSize,

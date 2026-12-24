@@ -14,6 +14,7 @@ import 'package:emby_my_client/playback/playback_controller.dart';
 import 'package:emby_my_client/playback/playback_state.dart';
 import 'package:emby_my_client/playback/subtitle_problem.dart';
 import 'package:emby_my_client/ui/widgets/playback_subtitle_options.dart';
+import 'package:emby_my_client/playback/playback_settings.dart';
 import 'package:emby_my_client/playback/playback_settings_repository.dart';
 import 'package:emby_my_client/playback/playback_settings_scope.dart';
 import 'package:emby_my_client/platform/platform_capabilities.dart';
@@ -24,6 +25,7 @@ import 'package:emby_my_client/ui/widgets/playback_timeline.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit/media_kit.dart' show VideoParams;
 
 import 'shared_preferences_async_test_backend.dart';
 import 'support/route_playback_engine.dart';
@@ -346,16 +348,174 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets(
+    'player controls share the saved orientation across videos and reopening',
+    (tester) async {
+      final chrome = _OrientationChrome();
+      final fixture = await _mount(
+        tester,
+        capabilities: PlatformCapabilities.ipad,
+        chrome: chrome,
+        episodeQueue: true,
+      );
+      final first = await fixture.open(tester);
+      expect(chrome.requests, isEmpty);
+      first.params.add(const VideoParams(dw: 1920, dh: 1080, rotate: 90));
+      expect(chrome.requests.last, _portrait);
+      await tester.tap(find.byKey(const ValueKey('player-options')));
+      await _flush(tester);
+      await tester.tap(
+        find.descendant(of: find.byType(TabBar), matching: find.text('播放')),
+      );
+      await _flush(tester);
+      await _selectLandscape(tester);
+      expect(chrome.requests.last, _landscape);
+      await _close(tester);
+      expect(chrome.requests.last, isEmpty);
+
+      chrome.requests.clear();
+      final second = await fixture.open(tester);
+      second.params.add(const VideoParams(w: 1080, h: 1920));
+      expect(chrome.requests, [_landscape]);
+      await _openQuickMenu(tester);
+      await tester.tap(find.text('屏幕方向'));
+      await _flush(tester);
+      expect(
+        tester.widget<ListTile>(find.widgetWithText(ListTile, '横屏')).selected,
+        isTrue,
+      );
+      await tester.tap(find.text('竖屏'));
+      await _flush(tester);
+      expect(chrome.requests.last, _portrait);
+      expect(
+        (await fixture.settings.load(fixture.api.session)).settings.orientation,
+        PlaybackOrientation.portrait,
+      );
+      await _close(tester);
+
+      chrome.requests.clear();
+      final reopened = await fixture.open(tester);
+      const horizontal = VideoParams(w: 1920, h: 1080);
+      reopened.params.add(horizontal);
+      expect(chrome.requests, [_portrait]);
+      final middle = tester.getCenter(
+        find.byKey(const ValueKey('player-video')),
+      );
+      await tester.dragFrom(
+        middle - const Offset(0, 100),
+        const Offset(0, -160),
+      );
+      await _until(
+        tester,
+        () => fixture.engines.length == 4 && fixture.engines.last.isPlaying,
+      );
+      fixture.engines.last.params.add(horizontal);
+      expect(chrome.requests, [_portrait, _portrait]);
+      await _openQuickMenu(tester);
+      await tester.tap(find.text('屏幕方向'));
+      await _flush(tester);
+      await tester.tap(find.text('自动方向'));
+      await _flush(tester);
+      expect(chrome.requests.last, _landscape);
+      expect(
+        (await fixture.settings.load(fixture.api.session)).settings.orientation,
+        PlaybackOrientation.automatic,
+      );
+      await _close(tester);
+    },
+  );
+
+  testWidgets(
+    'Android restores landscape only after PiP and background both end',
+    (tester) async {
+      final chrome = _OrientationChrome();
+      final fixture = await _mount(
+        tester,
+        capabilities: PlatformCapabilities.android,
+        chrome: chrome,
+      );
+      await fixture.settings.load(fixture.api.session);
+      await fixture.settings.patch(
+        fixture.api.session,
+        const PlaybackSettingsPatch(orientation: PlaybackOrientation.landscape),
+      );
+      final engine = await fixture.open(tester);
+      for (final resumeFirst in [true, false]) {
+        await _deliverPip(tester, true);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        chrome.requests.clear();
+        engine.params.add(const VideoParams(w: 1080, h: 1920));
+        if (resumeFirst) {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          expect(chrome.requests, isEmpty);
+          await _deliverPip(tester, false);
+        } else {
+          await _deliverPip(tester, false);
+          expect(chrome.requests, isEmpty);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        }
+        await _flush(tester);
+        expect(chrome.requests, [_landscape]);
+      }
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(const ValueKey('player-video'))) +
+            const Offset(30, 140),
+      );
+      await _flush(tester);
+      await _close(tester);
+      expect(chrome.requests.last, _portrait);
+    },
+  );
+
+  testWidgets(
+    'automatic orientation retries failures and resets on a new episode',
+    (tester) async {
+      final chrome = _OrientationChrome();
+      final fixture = await _mount(
+        tester,
+        capabilities: PlatformCapabilities.ipad,
+        chrome: chrome,
+        episodeQueue: true,
+      );
+      final first = await fixture.open(tester);
+      chrome.requests.clear();
+      const vertical = VideoParams(w: 1080, h: 1920);
+      chrome.rejectNext = true;
+      first.params.add(vertical);
+      await tester.pump();
+      first.params.add(vertical);
+      first.params.add(vertical);
+      expect(chrome.requests, [_portrait, _portrait]);
+      first.positions.add(const Duration(seconds: 4));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 11));
+      await _until(
+        tester,
+        () => fixture.engines.length == 2 && fixture.engines.last.isPlaying,
+      );
+      expect(chrome.requests, [_portrait, _portrait]);
+      final second = fixture.engines.last;
+      second.params.add(const VideoParams(w: 1920, h: 1080));
+      expect(chrome.requests.last, _landscape);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      second.params.add(vertical);
+      expect(chrome.requests.last, _landscape);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _flush(tester);
+      expect(chrome.requests.last, _portrait);
+      second.params.add(const VideoParams(w: 1920, h: 1080));
+      expect(chrome.requests.last, _landscape);
+      await _close(tester);
+    },
+  );
+
   testWidgets('quick ratio saves and Android PiP closes just the panel', (
     tester,
   ) async {
-    const channel = MethodChannel('emby_my_client/picture_in_picture');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    Future<void> deliverMode(bool active) => messenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(MethodCall('pipModeChanged', active)),
-      null,
-    );
     final fixture = await _mount(
       tester,
       capabilities: PlatformCapabilities.android,
@@ -378,12 +538,12 @@ void main() {
     await tester.tap(fit);
     await _flush(tester);
     expect(_quickSettings, findsOneWidget);
-    await deliverMode(true);
+    await _deliverPip(tester, true);
     await _flush(tester);
     expect(_quickSettings, findsNothing);
     expect(find.byType(PlayerScreen), findsOneWidget);
     expect(find.byType(PlaybackTimeline), findsNothing);
-    await deliverMode(false);
+    await _deliverPip(tester, false);
     await tester.pump();
     await tester.tapAt(
       tester.getTopLeft(find.byKey(const ValueKey('player-video'))) +
@@ -526,8 +686,20 @@ void main() {
   testWidgets('a single episode advances when the countdown expires', (
     tester,
   ) async {
-    final fixture = await _mount(tester, episodeQueue: true);
+    final chrome = _OrientationChrome();
+    final fixture = await _mount(
+      tester,
+      episodeQueue: true,
+      capabilities: PlatformCapabilities.android,
+      chrome: chrome,
+    );
+    await fixture.settings.load(fixture.api.session);
+    await fixture.settings.patch(
+      fixture.api.session,
+      const PlaybackSettingsPatch(orientation: PlaybackOrientation.landscape),
+    );
     final engine = await fixture.open(tester);
+    chrome.requests.clear();
     engine.positions.add(const Duration(seconds: 4));
     await tester.pump();
     expect(find.text('10 秒后播放下一集'), findsOneWidget);
@@ -543,6 +715,8 @@ void main() {
       ),
       isTrue,
     );
+    fixture.engines.last.params.add(const VideoParams(w: 1080, h: 1920));
+    expect(chrome.requests, [_landscape]);
     await _close(tester);
   });
 
@@ -860,6 +1034,36 @@ Future<void> _flush(WidgetTester tester) async {
 final _quickRate = find.byKey(const ValueKey('player-quick-rate'));
 final _quickSettings = find.byKey(const ValueKey('player-quick-panel'));
 
+Future<void> _deliverPip(WidgetTester tester, bool active) {
+  const channel = MethodChannel('emby_my_client/picture_in_picture');
+  return tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    channel.name,
+    channel.codec.encodeMethodCall(MethodCall('pipModeChanged', active)),
+    null,
+  );
+}
+
+Future<void> _selectLandscape(WidgetTester tester) async {
+  final tile = find.byKey(const ValueKey('player-orientation'));
+  final list = find.descendant(
+    of: find.byType(TabBarView),
+    matching: find.byType(ListView),
+  );
+  await tester.scrollUntilVisible(
+    tile,
+    150,
+    scrollable: find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first,
+  );
+  Set<PlaybackOrientation> selection() =>
+      tester.widget<SegmentedButton<PlaybackOrientation>>(tile).selected;
+  expect(selection(), {PlaybackOrientation.automatic});
+  await tester.tap(find.descendant(of: tile, matching: find.text('横屏')));
+  await _flush(tester);
+  expect(selection(), {PlaybackOrientation.landscape});
+}
+
 Future<void> _openQuickMenu(WidgetTester tester) async {
   await tester.longPress(find.byKey(const ValueKey('player-options')));
   await _flush(tester);
@@ -913,7 +1117,11 @@ Future<_Fixture> _mount(
   bool episodeQueue = false,
   bool multipart = false,
   PlatformCapabilities capabilities = PlatformCapabilities.unsupported,
+  PlayerSystemChrome? chrome,
 }) async {
+  if (chrome != null) {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
   _diagnostics.clear();
   DiagnosticLog.instance.setTestSink(_diagnostics.add);
   if (multipart) {
@@ -964,6 +1172,7 @@ Future<_Fixture> _mount(
         fixture.engines.add(engine);
         return PlayerPlaybackBackend(
           engine: engine,
+          videoParams: engine.params.stream,
           buildVideo: (_) => const ColoredBox(color: Colors.black),
         );
       },
@@ -984,7 +1193,12 @@ Future<_Fixture> _mount(
                         multipart: parts,
                         capabilities: capabilities,
                         systemControls: _Controls(),
-                        systemUiController: fixture.systemUi,
+                        systemUiController: chrome == null
+                            ? fixture.systemUi
+                            : DefaultPlayerSystemUiController(
+                                capabilities: capabilities,
+                                chrome: chrome,
+                              ),
                         cacheStorage: PlatformPlaybackCacheStorage(
                           rootResolver: () async => fixture.directory,
                           freeBytesResolver: (_) async => 1000000000,
@@ -1098,6 +1312,7 @@ class _Engine extends RoutePlaybackEngine
   int get subtitleInputEpoch => inputEpoch;
   final _nativeReleases = <Future<void> Function()>[];
   final errors = StreamController<String>.broadcast(sync: true);
+  final params = StreamController<VideoParams>.broadcast(sync: true);
   @override
   Stream<String> get errorStream => errors.stream;
   @override
@@ -1109,6 +1324,7 @@ class _Engine extends RoutePlaybackEngine
   Future<void> dispose() async {
     await super.dispose();
     await errors.close();
+    await params.close();
     for (final release in _nativeReleases) {
       await release();
     }
@@ -1198,10 +1414,37 @@ class _Storage implements PlaybackSettingsStorage {
   }
 }
 
+const _landscape = [
+  DeviceOrientation.landscapeLeft,
+  DeviceOrientation.landscapeRight,
+];
+const _portrait = [DeviceOrientation.portraitUp];
+
+class _OrientationChrome implements PlayerSystemChrome {
+  final requests = <List<DeviceOrientation>>[];
+  bool rejectNext = false;
+
+  @override
+  Future<void> setEnabledSystemUIMode(SystemUiMode mode) async {}
+
+  @override
+  Future<void> setPreferredOrientations(
+    List<DeviceOrientation> orientations,
+  ) async {
+    requests.add(orientations);
+    if (rejectNext) {
+      rejectNext = false;
+      throw StateError('orientation unavailable');
+    }
+  }
+}
+
 class _SystemUi implements PlayerSystemUiController {
   int restores = 0;
   @override
   Future<void> enterPlayback() async {}
+  @override
+  Future<void> applyVideoOrientation({required bool portrait}) async {}
   @override
   Future<void> restoreAfterPlayback() async {
     restores++;

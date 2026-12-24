@@ -294,7 +294,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   );
   StreamSubscription<VideoParams>? _videoParamsSubscription;
   double? _videoAspect;
-  bool? _portraitOverride;
+  bool _settingsLoaded = false;
   bool? _requestedPortrait;
   bool _volumeBoost = false;
   double _softwareVolume = 100;
@@ -394,7 +394,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       });
       unawaited(widget.api.realtime.setBackgroundConnectionRequired(true));
     }
-    _createPlayer();
     _pipController = PictureInPictureController(
       capabilities: _capabilities,
       onToggle: _togglePlay,
@@ -422,6 +421,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (active) {
           _backgroundDecision?.cancel();
           _closeQuickPanel();
+        } else {
+          unawaited(_applyOrientation(force: true));
         }
         setState(() {
           _trickplayPreviewEnabled = !active;
@@ -429,6 +430,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         });
       },
     );
+    _createPlayer();
     _closeCoordinator = PlayerCloseCoordinator(
       stopPlayback: _stopPlaybackForClose,
       resetBrightness: _resetBrightnessSafely,
@@ -444,10 +446,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       },
       onFailure: logPlayerFailure,
     );
-    _logPlayerEvent(
-      PlayerDiagnosticEvent.playerRouteEnter,
-      orientationPolicy: PlayerOrientationPolicy.landscapePlayback,
-    );
+    _logPlayerEvent(PlayerDiagnosticEvent.playerRouteEnter);
     unawaited(_pipController.initialize());
     try {
       VolumeController.instance.showSystemUI = false;
@@ -473,28 +472,31 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _createPlayer() {
     unawaited(_videoParamsSubscription?.cancel());
-    _videoParamsSubscription = null;
     _trickplayResourceGeneration++;
     final factory = PlayerPlaybackBackendScope.maybeFactory(context);
-    if (factory != null) {
-      _playbackBackend = factory();
-      return;
-    }
-    final player = Player(
-      configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn),
-    );
-    final videoController = VideoController(player);
-    _videoParamsSubscription = player.stream.videoParams.listen((params) {
+    _playbackBackend = factory?.call() ?? _createMediaKitBackend();
+    _videoParamsSubscription = _playbackBackend.videoParams?.listen((params) {
       final width = params.dw ?? params.w ?? 0;
       final height = params.dh ?? params.h ?? 0;
-      if (!mounted || _playbackResourcesReleased || width <= 0 || height <= 0) {
+      if (!mounted ||
+          _playerSessionCoordinator.isShutdown ||
+          width <= 0 ||
+          height <= 0) {
         return;
       }
       final rotated = (params.rotate ?? 0) % 180 != 0;
       _applyVideoAspect(rotated ? height / width : width / height);
     });
-    _playbackBackend = PlayerPlaybackBackend(
+  }
+
+  PlayerPlaybackBackend _createMediaKitBackend() {
+    final player = Player(
+      configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn),
+    );
+    final videoController = VideoController(player);
+    return PlayerPlaybackBackend(
       engine: MediaKitPlaybackEngine(player),
+      videoParams: player.stream.videoParams,
       buildVideo: (fit) => ConfiguredPlaybackVideo(
         // The video widget subscribes to player dimensions when it mounts.
         key: ObjectKey(videoController),
@@ -510,9 +512,11 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _initializePlayback() async {
     final snapshot = await _settingsRepository.load(widget.api.session);
-    if (!mounted) return;
+    if (!mounted || _playerSessionCoordinator.isShutdown) return;
     PlaybackDiagnostics().cacheSettingsLoaded(snapshot.settings.cache.mode);
     _settings = snapshot.settings;
+    _settingsLoaded = true;
+    unawaited(_applyOrientation());
     _sessionPlaybackRate = _settings.playbackRate;
     _videoFit = _boxFit(snapshot.settings.videoFit);
     unawaited(_configurePlatformPlayback());
@@ -765,32 +769,57 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _applyVideoAspect(double ratio) {
-    if (!ratio.isFinite || ratio <= 0 || _videoAspect == ratio) return;
+    if (!ratio.isFinite || ratio <= 0) return;
+    final changed = _videoAspect != ratio;
     _videoAspect = ratio;
-    if (_capabilities.platformName == 'android' ||
-        _capabilities.platformName == 'ios') {
-      _applyOrientation();
+    unawaited(_applyOrientation());
+    if (changed && _supportsOrientation) {
       unawaited(_configurePlatformPlayback());
     }
   }
 
-  void _applyOrientation() {
-    final ratio = _videoAspect;
-    if (_portraitOverride == null && ratio == null) return;
-    final portrait = _portraitOverride ?? ratio! < 1;
-    final system = _systemUiController;
-    if (_requestedPortrait == portrait ||
-        system is! DefaultPlayerSystemUiController) {
+  Future<void> _applyOrientation({bool force = false}) async {
+    // PiP exit and app resume can arrive in either order. Only the last
+    // transition back to foreground fullscreen should restore orientation.
+    if (!mounted ||
+        !_settingsLoaded ||
+        _playerSessionCoordinator.isShutdown ||
+        !_supportsOrientation ||
+        _pipController.isActive ||
+        _pipController.isEntering ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       return;
     }
+    // In automatic mode wait for this video's dimensions before rotating.
+    final aspect = _videoAspect;
+    final portrait = switch (_settings.orientation) {
+      PlaybackOrientation.automatic => aspect == null ? null : aspect < 1,
+      PlaybackOrientation.landscape => false,
+      PlaybackOrientation.portrait => true,
+    };
+    if (portrait == null || (!force && _requestedPortrait == portrait)) return;
     _requestedPortrait = portrait;
-    unawaited(
-      system.applyVideoOrientation(portrait: portrait).catchError((
-        Object error,
-      ) {
-        logPlayerFailure(PlayerDiagnosticErrorType.orientation, error);
-      }),
+    final policy = portrait
+        ? PlayerOrientationPolicy.portraitPlayback
+        : PlayerOrientationPolicy.landscapePlayback;
+    _logPlayerEvent(
+      PlayerDiagnosticEvent.fullscreenOrientationRequested,
+      orientationPolicy: policy,
     );
+    try {
+      await _systemUiController.applyVideoOrientation(portrait: portrait);
+      _logPlayerEvent(
+        PlayerDiagnosticEvent.fullscreenOrientationApplied,
+        orientationPolicy: policy,
+      );
+    } catch (_) {
+      if (_requestedPortrait == portrait) _requestedPortrait = null;
+      _logPlayerEvent(
+        PlayerDiagnosticEvent.fullscreenOrientationFailed,
+        orientationPolicy: policy,
+        errorType: PlayerDiagnosticErrorType.orientation,
+      );
+    }
   }
 
   Future<void> _configurePlatformPlayback({bool ending = false}) async {
@@ -902,22 +931,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _enterFullscreen() async {
-    _logPlayerEvent(
-      PlayerDiagnosticEvent.fullscreenOrientationRequested,
-      orientationPolicy: PlayerOrientationPolicy.landscapePlayback,
-    );
     try {
       await _systemUiController.enterPlayback();
-      _logPlayerEvent(
-        PlayerDiagnosticEvent.fullscreenOrientationApplied,
-        orientationPolicy: PlayerOrientationPolicy.landscapePlayback,
-      );
     } catch (error) {
-      _logPlayerEvent(
-        PlayerDiagnosticEvent.fullscreenOrientationFailed,
-        orientationPolicy: PlayerOrientationPolicy.landscapePlayback,
-        errorType: PlayerDiagnosticErrorType.orientation,
-      );
       DiagnosticLog.instance.warning(
         'player',
         'event=playback_fullscreen_request_failed '
@@ -1380,6 +1396,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != _lastLifecycleState) {
       _lastLifecycleState = state;
+      if (state == AppLifecycleState.resumed) {
+        unawaited(_applyOrientation(force: true));
+      }
       _logPlayerEvent(
         PlayerDiagnosticEvent.appLifecycleChanged,
         lifecycleState: state.name,
@@ -1497,12 +1516,25 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _patchSettings(PlaybackSettingsPatch patch) async {
     final snapshot = await _settingsRepository.patch(widget.api.session, patch);
-    if (mounted) {
+    if (mounted && !_playerSessionCoordinator.isShutdown) {
+      final orientationChanged =
+          _settings.orientation != snapshot.settings.orientation;
       setState(() {
         _settings = snapshot.settings;
         _videoFit = _boxFit(snapshot.settings.videoFit);
       });
+      if (orientationChanged) unawaited(_applyOrientation(force: true));
       _settingsChanges.value++;
+    }
+  }
+
+  Future<void> _setOrientation(PlaybackOrientation orientation) async {
+    try {
+      await _patchSettings(PlaybackSettingsPatch(orientation: orientation));
+    } catch (_) {
+      if (mounted && !_playerSessionCoordinator.isShutdown) {
+        _playerMessage('屏幕方向保存失败，请重试');
+      }
     }
   }
 
@@ -2395,8 +2427,10 @@ class _PlayerScreenState extends State<PlayerScreen>
               choice?.subtitleIndex ?? transferredSubtitle;
           if (logical.id != _logicalItem.id) {
             _sessionPlaybackRate = _settings.playbackRate;
-            _portraitOverride = null;
           }
+          // Don't inherit the previous video's shape while waiting for dimensions.
+          _videoAspect = null;
+          _requestedPortrait = null;
           _createPlayer();
           setState(() {
             _logicalItem = logical;
@@ -2431,7 +2465,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             _dragMode = PlayerDragMode.idle;
             _viewport.reset();
             _heldRate = null;
-            _videoAspect = null;
             _nativeText = false;
             _importedPrimarySubtitle = null;
             _importedSubtitles.clear();
@@ -2443,6 +2476,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         },
       );
       if (opened && mounted && !_playerSessionCoordinator.isShutdown) {
+        unawaited(_applyOrientation());
         await _startCurrentItem();
       }
     } finally {
@@ -2825,15 +2859,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                 ],
                 _QuickPlayerSetting.orientation => [
-                  for (final (portrait, label) in const [
-                    (null, '自动方向'),
-                    (true, '竖屏'),
-                    (false, '横屏'),
-                  ])
-                    option(label, _portraitOverride == portrait, () {
-                      setState(() => _portraitOverride = portrait);
-                      _applyOrientation();
-                    }),
+                  for (final mode in PlaybackOrientation.values)
+                    option(
+                      mode.label,
+                      _settings.orientation == mode,
+                      () => unawaited(_setOrientation(mode)),
+                    ),
                 ],
               },
             ],
@@ -3257,6 +3288,21 @@ class _PlayerScreenState extends State<PlayerScreen>
               unawaited(_changeVideoFit(values.single));
             },
           ),
+          if (_supportsOrientation) ...[
+            const SizedBox(height: 22),
+            const Text('屏幕方向'),
+            const SizedBox(height: 8),
+            SegmentedButton<PlaybackOrientation>(
+              key: const ValueKey('player-orientation'),
+              segments: [
+                for (final mode in PlaybackOrientation.values)
+                  ButtonSegment(value: mode, label: Text(mode.label)),
+              ],
+              selected: {_settings.orientation},
+              onSelectionChanged: (values) =>
+                  unawaited(_setOrientation(values.single)),
+            ),
+          ],
           const SizedBox(height: 22),
           ListTile(
             contentPadding: EdgeInsets.zero,

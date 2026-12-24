@@ -14,6 +14,7 @@ void main() {
       seekPreviewMode: SeekPreviewMode.serverOnly,
       playbackRate: 1.5,
       videoFit: 'cover',
+      orientation: PlaybackOrientation.portrait,
       subtitleDelayMilliseconds: 500,
       audioDelayMilliseconds: -500,
       subtitleFontSize: 52,
@@ -38,6 +39,7 @@ void main() {
     expect(restored.seekPreviewMode, SeekPreviewMode.serverOnly);
     expect(restored.playbackRate, 1.5);
     expect(restored.videoFit, 'cover');
+    expect(restored.orientation, PlaybackOrientation.portrait);
     expect(restored.subtitleDelayMilliseconds, 500);
     expect(restored.audioDelayMilliseconds, -500);
     expect(restored.subtitleFontSize, 52);
@@ -61,6 +63,7 @@ void main() {
     expect(restored.maxStreamingBitrate, 10000000);
     expect(restored.playbackRate, 1.5);
     expect(restored.videoFit, 'cover');
+    expect(restored.orientation, PlaybackOrientation.automatic);
     expect(
       restored.horizontalSwipeSeekSpanSeconds,
       defaultHorizontalSwipeSeekSpanSeconds,
@@ -70,6 +73,23 @@ void main() {
     expect(
       restored.cache.customSessionTargetBytes,
       PlaybackCacheSettings.defaultSessionTargetBytes,
+    );
+  });
+
+  test('orientation survives edits and migrates the landscape toggle', () {
+    for (final mode in PlaybackOrientation.values) {
+      final settings = PlaybackSettings(
+        orientation: mode,
+      ).copyWith(playbackRate: 1.5);
+      expect(PlaybackSettings.fromJson(settings.toJson()).orientation, mode);
+    }
+    expect(
+      PlaybackSettings.fromJson({'forceLandscape': true}).orientation,
+      PlaybackOrientation.landscape,
+    );
+    expect(
+      PlaybackSettings.fromJson({'orientation': 'unknown'}).orientation,
+      PlaybackOrientation.automatic,
     );
   });
 

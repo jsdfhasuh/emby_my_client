@@ -7,6 +7,8 @@ import '../platform/platform_capabilities.dart';
 abstract interface class PlayerSystemUiController {
   Future<void> enterPlayback();
 
+  Future<void> applyVideoOrientation({required bool portrait});
+
   Future<void> restoreAfterPlayback();
 }
 
@@ -38,24 +40,10 @@ class DefaultPlayerSystemUiController implements PlayerSystemUiController {
   final PlayerSystemChrome chrome;
 
   @override
-  Future<void> enterPlayback() async {
-    Object? firstError;
-    try {
-      await chrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } catch (error) {
-      firstError ??= error;
-    }
-    try {
-      await chrome.setPreferredOrientations(const [
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-    } catch (error) {
-      firstError ??= error;
-    }
-    if (firstError != null) throw firstError;
-  }
+  Future<void> enterPlayback() =>
+      chrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
+  @override
   Future<void> applyVideoOrientation({required bool portrait}) =>
       chrome.setPreferredOrientations(
         portrait
