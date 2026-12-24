@@ -92,7 +92,10 @@ void main() {
       final parentPosition = tester.state<ScrollableState>(vertical).position;
       final offset = parentPosition.pixels;
       expect(offset, greaterThan(0));
-      await tester.tap(visibleMovie);
+      await tester.longPress(visibleMovie);
+      await tester.pumpAndSettle();
+      expect(find.text('媒体文件信息'), findsOneWidget);
+      await tester.tap(find.text('查看详情'));
       await tester.pumpAndSettle();
       expect(find.byType(ItemDetailScreen), findsOneWidget);
       expect(find.byKey(const ValueKey('large-screen-home')), findsOneWidget);
