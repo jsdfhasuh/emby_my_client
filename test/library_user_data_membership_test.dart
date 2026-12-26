@@ -12,12 +12,318 @@ import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/platform/platform_capabilities.dart';
 import 'package:emby_my_client/realtime/emby_websocket_client.dart';
 import 'package:emby_my_client/settings/library_category_settings.dart';
+import 'package:emby_my_client/settings/library_sort_preferences.dart';
 import 'package:emby_my_client/ui/library_screen.dart';
 import 'package:emby_my_client/ui/widgets/media_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'library_filter_test_helpers.dart';
+
 void main() {
+  for (final (density, columns) in const [
+    (LibraryViewDensity.details, 1),
+    (LibraryViewDensity.poster, 2),
+    (LibraryViewDensity.landscape, 4),
+    (LibraryViewDensity.poster, 5),
+  ]) {
+    testWidgets(
+      'unplayed keeps visible cards in place across $columns columns',
+      (tester) async {
+        _setCompactView(tester);
+        final ipad = columns > 2;
+        if (ipad) tester.view.physicalSize = const Size(1080, 810);
+        final socket = _FakeEmbySocket();
+        final api = _unplayedApi(socket);
+        await _pumpLibrary(
+          tester,
+          api,
+          const LibraryBrowseState(playedFilter: LibraryPlayedFilter.unplayed),
+          platformCapabilities: ipad ? PlatformCapabilities.ipad : null,
+          density: density,
+        );
+        final position = await _scrollToItem(tester, 'item-20');
+        position.jumpTo(position.pixels - 100);
+        await tester.pumpAndSettle();
+        final watched = columns == 1 ? 'item-20' : 'item-21';
+        final anchor = _itemFinder('item-${20 + columns}');
+        final original = tester.getTopLeft(anchor);
+        final stride =
+            original.dy - tester.getTopLeft(_itemFinder('item-20')).dy;
+        expect(stride, greaterThan(0));
+        final originalOffset = position.pixels;
+        final watchedRect = tester.getRect(_itemFinder(watched));
+        final navigator = Navigator.of(
+          tester.element(find.byType(LibraryBrowseScreen)),
+        );
+        await _coverLibrary(tester, navigator);
+        api.updateUserData(watched, const EmbyUserData(isPlayed: true));
+        socket.emitUserData([watched]);
+        await _pumpRealtime(tester);
+        for (var route = 0; route < 2; route++) {
+          navigator.pop();
+          await tester.pumpAndSettle();
+        }
+        final state =
+            tester.state(find.byType(LibraryBrowseScreen))
+                as LibraryBrowseDebugState;
+        expect(state.debugLoadedItemIds, isNot(contains(watched)));
+        expect(state.debugTotalCount, 124);
+        expect(tester.getRect(_itemFinder(watched)), watchedRect);
+        expect(tester.getTopLeft(anchor), original);
+        expect(
+          find.descendant(
+            of: _itemFinder(watched),
+            matching: find.byIcon(Icons.check),
+          ),
+          findsOneWidget,
+        );
+
+        // While a row is even partially visible, it must not be compacted.
+        position.jumpTo(originalOffset + 70);
+        await tester.pump();
+        expect(_itemFinder(watched), findsOneWidget);
+        final distance = stride + 120;
+        position.jumpTo(originalOffset + distance);
+        await tester.pump();
+        expect(tester.getTopLeft(anchor).dx, closeTo(original.dx, .01));
+        expect(
+          tester.getTopLeft(anchor).dy,
+          closeTo(original.dy - distance, .01),
+        );
+        await tester.pumpAndSettle();
+        position.jumpTo(originalOffset);
+        await tester.pumpAndSettle();
+        expect(_itemFinder(watched), findsNothing);
+        expect(anchor, findsOneWidget);
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+        if (columns > 1) {
+          expect(
+            tester.getTopLeft(_itemFinder('item-${columns - 1}')).dy,
+            greaterThan(tester.getTopLeft(_itemFinder('item-0')).dy),
+          );
+          await state.debugRefresh();
+          await tester.pumpAndSettle();
+          expect(
+            tester.getTopLeft(_itemFinder('item-${columns - 1}')).dy,
+            tester.getTopLeft(_itemFinder('item-0')).dy,
+          );
+        }
+        await _disposeLibrary(tester, api);
+      },
+    );
+  }
+
+  testWidgets(
+    'a detail return keeps the tapped video after a library change and permits undo',
+    (tester) async {
+      _setCompactView(tester);
+      final socket = _FakeEmbySocket();
+      final api = _unplayedApi(socket);
+      await _pumpLibrary(
+        tester,
+        api,
+        const LibraryBrowseState(playedFilter: LibraryPlayedFilter.unplayed),
+      );
+      final target = _itemFinder('item-1');
+      final adjacent = _itemFinder('item-2');
+      final original = tester.getRect(adjacent);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(target, findsNothing);
+      // The server has already removed it when the detail route closes.
+      api.updateUserData('item-1', const EmbyUserData(isPlayed: true));
+      socket.emitLibraryChanged(itemsUpdated: ['item-1']);
+      await _pumpRealtime(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<MediaPosterCard>(target).item.userData.isPlayed,
+        isTrue,
+      );
+      expect(tester.getRect(adjacent), original);
+      api.updateUserData('item-1', const EmbyUserData(isPlayed: false));
+      socket.emitUserData(['item-1']);
+      await _pumpRealtime(tester);
+      expect(
+        tester.widget<MediaPosterCard>(target).item.userData.isPlayed,
+        isFalse,
+      );
+      expect(tester.getRect(adjacent), original);
+      final state =
+          tester.state(find.byType(LibraryBrowseScreen))
+              as LibraryBrowseDebugState;
+      expect(
+        state.debugLoadedItemIds.where((id) => id == 'item-1'),
+        hasLength(1),
+      );
+      await _disposeLibrary(tester, api);
+    },
+  );
+
+  testWidgets(
+    'successive top removals close a complete row without moving the next posters',
+    (tester) async {
+      _setCompactView(tester);
+      final socket = _FakeEmbySocket();
+      final api = _unplayedApi(socket);
+      await _pumpLibrary(
+        tester,
+        api,
+        const LibraryBrowseState(playedFilter: LibraryPlayedFilter.unplayed),
+      );
+      final position = await _scrollToItem(tester, 'item-20');
+      final originalOffset = position.pixels;
+      final stride =
+          tester.getTopLeft(_itemFinder('item-22')).dy -
+          tester.getTopLeft(_itemFinder('item-20')).dy;
+      for (final i in [20, 22]) {
+        final next = _itemFinder('item-${i + 2}');
+        final before = tester.getTopLeft(next);
+        api.updateUserData('item-$i', const EmbyUserData(isPlayed: true));
+        socket.emitUserData(['item-$i']);
+        await _pumpRealtime(tester);
+        expect(tester.getTopLeft(next), before);
+        position.jumpTo(position.pixels + stride);
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(next).dx, before.dx);
+        expect(tester.getTopLeft(next).dy, closeTo(before.dy - stride, .01));
+      }
+      expect(position.pixels, closeTo(originalOffset + stride, .01));
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(_itemFinder('item-0')).dy,
+        tester.getTopLeft(_itemFinder('item-1')).dy,
+      );
+      await _disposeLibrary(tester, api);
+    },
+  );
+
+  testWidgets(
+    'unplayed directory keeps its raw cursor and clears held videos on reapply',
+    (tester) async {
+      _setCompactView(tester);
+      final socket = _FakeEmbySocket();
+      final api = _unplayedApi(socket);
+      await _pumpLibrary(
+        tester,
+        api,
+        const LibraryBrowseState.directory(
+          playedFilter: LibraryPlayedFilter.unplayed,
+        ),
+        density: LibraryViewDensity.details,
+      );
+      final before = tester.getRect(_itemFinder('item-3'));
+      api.updateUserData('item-2', const EmbyUserData(isPlayed: true));
+      socket
+        ..emitLibraryChanged(itemsUpdated: ['item-2'])
+        ..emitUserData(['item-2']);
+      await _pumpRealtime(tester);
+      final state =
+          tester.state(find.byType(LibraryBrowseScreen))
+              as LibraryBrowseDebugState;
+      expect(state.debugTotalCount, 125);
+      expect(state.debugNextStartIndex, 120);
+      expect(state.debugLoadedItemIds, hasLength(119));
+      expect(state.debugLoadedItemIds, isNot(contains('item-2')));
+      expect(_itemFinder('item-2'), findsOneWidget);
+      expect(tester.getRect(_itemFinder('item-3')), before);
+      await openLibraryFilter(tester);
+      await applyLibraryFilter(tester);
+      await tester.pumpAndSettle();
+      expect(_itemFinder('item-2'), findsNothing);
+      await _scrollToItem(tester, 'item-124');
+      expect(state.debugNextStartIndex, 125);
+      expect(state.debugLoadedItemIds, hasLength(124));
+      expect(state.debugLoadedItemIds.toSet(), hasLength(124));
+      await _disposeLibrary(tester, api);
+    },
+  );
+
+  testWidgets('unplayed removes only below the viewport when scrolling back', (
+    tester,
+  ) async {
+    _setCompactView(tester);
+    final socket = _FakeEmbySocket();
+    final api = _unplayedApi(socket);
+    await _pumpLibrary(
+      tester,
+      api,
+      const LibraryBrowseState(playedFilter: LibraryPlayedFilter.unplayed),
+    );
+    final position = await _scrollToItem(tester, 'item-20');
+    final originalOffset = position.pixels;
+    final anchor = _itemFinder('item-20');
+    final original = tester.getTopLeft(anchor);
+    final watched = _itemFinder('item-23');
+    final before = tester.getTopLeft(watched);
+    api.updateUserData('item-23', const EmbyUserData(isPlayed: true));
+    socket.emitUserData(['item-23']);
+    await _pumpRealtime(tester);
+    expect(tester.getTopLeft(watched), before);
+    position.jumpTo(originalOffset - 470);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(anchor), original + const Offset(0, 470));
+    position.jumpTo(originalOffset);
+    await tester.pumpAndSettle();
+    expect(watched, findsNothing);
+    expect(tester.getTopLeft(_itemFinder('item-24')), before);
+    await _disposeLibrary(tester, api);
+  });
+
+  testWidgets(
+    'a delayed unplayed reload respects a new drag and removes a batch above it',
+    (tester) async {
+      _setCompactView(tester);
+      final socket = _FakeEmbySocket();
+      final api = _unplayedApi(socket);
+      await _pumpLibrary(
+        tester,
+        api,
+        const LibraryBrowseState(playedFilter: LibraryPlayedFilter.unplayed),
+        density: LibraryViewDensity.details,
+      );
+      final position = await _scrollToItem(tester, 'item-70');
+      position.jumpTo(position.pixels - 100);
+      await tester.pumpAndSettle();
+      final previous = position.pixels;
+      final anchor = _itemFinder('item-75');
+      final gate = api.mediaPageGate = Completer<void>();
+      for (final id in ['item-70', 'item-71']) {
+        api.updateUserData(id, const EmbyUserData(isPlayed: true));
+        socket.emitUserData([id]);
+      }
+      await _pumpRealtime(tester, settle: false);
+      final gesture = await tester.startGesture(const Offset(170, 720));
+      await gesture.moveBy(const Offset(0, -30));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -325));
+      await tester.pump();
+      // The old page is still being displayed while the request is blocked.
+      expect(_itemFinder('item-71'), findsNothing);
+      final before = tester.getTopLeft(anchor);
+      gate.complete();
+      api.mediaPageGate = null;
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getTopLeft(anchor), before);
+      await gesture.moveBy(const Offset(0, -45));
+      await tester.pump();
+      expect(tester.getTopLeft(anchor), before - const Offset(0, 45));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      position.jumpTo(previous - 92);
+      await tester.pumpAndSettle();
+      expect(_itemFinder('item-69'), findsOneWidget);
+      expect(_itemFinder('item-72'), findsOneWidget);
+      expect(_itemFinder('item-70'), findsNothing);
+      expect(_itemFinder('item-71'), findsNothing);
+      await _disposeLibrary(tester, api);
+    },
+  );
+
   for (final ipad in [false, true]) {
     for (final depth in [70, 100, 180]) {
       testWidgets(
@@ -566,7 +872,7 @@ void main() {
   });
 
   testWidgets(
-    'completed unplayed regular scan removes a played item without restarting and keeps position',
+    'completed scan filters a played item immediately but retains its visible card',
     (tester) async {
       _setCompactView(tester);
       final socket = _FakeEmbySocket();
@@ -614,10 +920,19 @@ void main() {
       socket.emitUserData(['item-70']);
       await _pumpRealtime(tester);
 
-      expect(_itemFinder('item-70'), findsNothing);
+      final state =
+          tester.state(find.byType(LibraryBrowseScreen))
+              as LibraryBrowseDebugState;
+      expect(state.debugLoadedItemIds, isNot(contains('item-70')));
+      expect(_itemFinder('item-70'), findsOneWidget);
       expect(api.userDataCalls, 1);
       expect(api.localScanCalls, initialScanCalls);
       expect(position.pixels, closeTo(previousOffset, 1));
+      position.jumpTo(previousOffset + 550);
+      await tester.pumpAndSettle();
+      position.jumpTo(previousOffset);
+      await tester.pumpAndSettle();
+      expect(_itemFinder('item-70'), findsNothing);
       await _disposeLibrary(tester, api, scanService: scanService);
     },
   );
@@ -947,6 +1262,26 @@ class _MembershipApi extends EmbyApi {
 
   void retainItems(int count) => _items.removeRange(count, _items.length);
 
+  @override
+  Future<EmbyItem> getItem(String itemId) async =>
+      _items.firstWhere((item) => item.id == itemId);
+
+  @override
+  Future<EmbyItemPage> getDirectoryChildren({
+    required String parentId,
+    int startIndex = 0,
+    int limit = 60,
+    LibrarySortBy sortBy = LibrarySortBy.name,
+    LibrarySortOrder sortOrder = LibrarySortOrder.ascending,
+  }) async {
+    final page = _items.skip(startIndex).take(limit).toList();
+    return EmbyItemPage(
+      items: page,
+      rawItemCount: page.length,
+      totalRecordCount: _items.length,
+    );
+  }
+
   void updateUserData(String id, EmbyUserData userData) {
     final index = _items.indexWhere((item) => item.id == id);
     _items[index] = _items[index].copyWith(userData: userData);
@@ -1110,12 +1445,21 @@ class _FakeEmbySocket implements EmbySocket {
   }
 }
 
+_MembershipApi _unplayedApi(_FakeEmbySocket socket) => _MembershipApi(
+  socket: socket,
+  items: [
+    for (var index = 0; index < 125; index++)
+      _item('item-$index', userData: const EmbyUserData()),
+  ],
+);
+
 Future<void> _pumpLibrary(
   WidgetTester tester,
   _MembershipApi api,
   LibraryBrowseState initialState, {
   LibraryLocalMediaScanService? scanService,
   PlatformCapabilities? platformCapabilities,
+  LibraryViewDensity? density,
 }) async {
   await api.realtime.start();
   await tester.pumpWidget(
@@ -1126,6 +1470,7 @@ Future<void> _pumpLibrary(
         view: _library,
         categorySettings: _allCategorySettings,
         initialState: initialState,
+        initialDensity: density,
         libraryScanService: scanService,
         platformCapabilities: platformCapabilities,
       ),

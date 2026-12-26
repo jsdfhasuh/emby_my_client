@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 
 import 'library_grid_geometry.dart';
+import 'library_unplayed_grid.dart';
 
 @immutable
 class LibraryPositionSnapshot {
@@ -71,6 +72,7 @@ class LibraryScrollPositionController extends ChangeNotifier {
     required int loadedCount,
     required int? totalCount,
     LibraryGridGeometry geometry = libraryMediaGridGeometry,
+    LibraryGridSlots slots = const LibraryGridSlots(),
   }) {
     if (_disposed) return;
     if (loadedCount <= 0 ||
@@ -98,10 +100,13 @@ class LibraryScrollPositionController extends ChangeNotifier {
         visibleStart + precisionErrorTolerance) {
       firstIndex += layout.crossAxisCount;
     }
-    firstIndex = firstIndex.clamp(0, loadedCount - 1);
+    firstIndex = slots.resultsBefore(firstIndex).clamp(0, loadedCount - 1);
 
-    var lastIndex = layout.getMaxChildIndexForScrollOffset(visibleEnd);
-    lastIndex = lastIndex.clamp(firstIndex, loadedCount - 1);
+    final lastSlot = layout.getMaxChildIndexForScrollOffset(visibleEnd);
+    final lastIndex = (slots.resultsBefore(lastSlot + 1) - 1).clamp(
+      firstIndex,
+      loadedCount - 1,
+    );
 
     final normalizedTotal = totalCount != null && totalCount >= 0
         ? math.max(totalCount, loadedCount)
@@ -111,7 +116,7 @@ class LibraryScrollPositionController extends ChangeNotifier {
       normalizedTotal ?? loadedCount,
     );
     final contentExtent =
-        layout.computeMaxScrollOffset(viewportItemCount) +
+        layout.computeMaxScrollOffset(viewportItemCount + slots.extraCount) +
         geometry.padding.vertical;
     final canShow =
         contentExtent >

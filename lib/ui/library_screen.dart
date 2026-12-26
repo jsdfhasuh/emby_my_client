@@ -25,6 +25,7 @@ import '../library/library_pagination_strategy.dart';
 import '../library/library_raw_page_cursor.dart';
 import '../library/library_result_statistics.dart';
 import '../library/library_scroll_position_controller.dart';
+import '../library/library_unplayed_grid.dart';
 import '../library/library_watch_status.dart';
 import '../models/emby_models.dart';
 import '../photos/photo_sequence_source.dart';
@@ -294,6 +295,40 @@ class _LibraryPositionRestore {
 
   final double offset;
   final int generation;
+}
+
+/// Apply a row removal in the same layout pass. A post-frame jump would
+/// display one shifted frame and also cancel an active drag or fling.
+class _GridCorrection extends SingleChildRenderObjectWidget {
+  const _GridCorrection({required this.delta, required super.child});
+
+  final double delta;
+
+  @override
+  _RenderGridCorrection createRenderObject(BuildContext context) =>
+      _RenderGridCorrection()..delta = delta;
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderGridCorrection renderObject,
+  ) {
+    if (delta != 0) {
+      renderObject.delta = delta;
+      renderObject.markNeedsLayout();
+    }
+  }
+}
+
+class _RenderGridCorrection extends RenderProxySliver {
+  double delta = 0;
+
+  @override
+  void performLayout() {
+    if (delta == 0) return super.performLayout();
+    geometry = SliverGeometry(scrollOffsetCorrection: delta);
+    delta = 0;
+  }
 }
 
 Future<EmbyItemPage> _loadLibraryMediaPage({
@@ -1055,6 +1090,8 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   static const _scrollTolerance = 0.5;
 
   final _controller = ScrollController();
+  final _grid = LibraryUnplayedGrid();
+  int _scrollRevision = 0;
   final List<EmbyItem> _items = [];
   final Set<String> _seenItemIds = {};
   late final LibraryScrollPositionController _positionController;
@@ -1153,10 +1190,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     final constraints = _latestGridConstraints;
     String? anchor;
     if (geometry != null && constraints != null) {
-      final index = geometry
+      final slot = geometry
           .getLayout(constraints)
           .getMinChildIndexForScrollOffset(_visibleGridStart(constraints));
-      if (index < _displayItems.length) anchor = _displayItems[index].id;
+      final index = _grid.slots.cardForSlot(slot);
+      if (index != null && index < _grid.cards.length) {
+        anchor = _grid.cards[index].id;
+      }
     }
     setState(() => _viewRevision = _viewSession.revision);
     final suppressionGeneration = ++_scrollSuppressionGeneration;
@@ -1254,6 +1294,8 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       libraryPaginationStrategyFor(_state);
 
   bool get _positionEnabled => _displayItems.isNotEmpty;
+
+  bool get _unplayed => _state.playedFilter == LibraryPlayedFilter.unplayed;
 
   bool get _alphabetEnabled => _state.alphabetEnabled;
 
@@ -1690,6 +1732,12 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         notification.metrics.axis != Axis.vertical) {
       return false;
     }
+    // A delayed response has no authority to undo a newer scroll.
+    if (notification is ScrollUpdateNotification &&
+        (notification.dragDetails != null ||
+            _controller.position.userScrollDirection != ScrollDirection.idle)) {
+      _keepNewPosition(notification.metrics.pixels);
+    }
     if (notification is ScrollStartNotification) {
       _positionController.onScrollStart();
     } else if (notification is ScrollUpdateNotification ||
@@ -1701,12 +1749,21 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     return false;
   }
 
+  void _keepNewPosition(double pixels) {
+    _scrollRevision++;
+    _pendingPositionRestore = null;
+    if (_hasPendingLocalScanPositionRestore) {
+      _pendingLocalScanRestoreOffset = pixels;
+    }
+  }
+
   void _schedulePositionUpdate({
     required SliverConstraints constraints,
     required LibraryGridGeometry geometry,
   }) {
     final generation = _positionGeneration;
     final statistics = _statistics;
+    final slots = _grid.slots;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || generation != _positionGeneration || !_positionEnabled) {
         return;
@@ -1716,6 +1773,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         loadedCount: _displayItems.length,
         totalCount: statistics.effectiveTotal,
         geometry: geometry,
+        slots: slots,
       );
     });
   }
@@ -1760,22 +1818,27 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   double _visibleGridStart(SliverConstraints constraints) =>
       constraints.scrollOffset + math.max(0, constraints.overlap);
 
-  void _scheduleViewerPositionRestore(String? mediaId, {int? viewRevision}) {
+  void _scheduleViewerPositionRestore(
+    String? mediaId, {
+    int? viewRevision,
+    int? scrollRevision,
+  }) {
     if (mediaId == null || mediaId.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           !_controller.hasClients ||
+          (scrollRevision != null && scrollRevision != _scrollRevision) ||
           (viewRevision != null && viewRevision != _viewRevision)) {
         return;
       }
-      final targetIndex = _items.indexWhere((item) => item.id == mediaId);
+      final targetIndex = _grid.cards.indexWhere((item) => item.id == mediaId);
       final constraints = _latestGridConstraints;
       final geometry = _latestGridGeometry;
       if (targetIndex < 0 || constraints == null || geometry == null) return;
 
       final targetGeometry = geometry
           .getLayout(constraints)
-          .getGeometryForChildIndex(targetIndex);
+          .getGeometryForChildIndex(_grid.slots.slotForCard(targetIndex));
       final visibleStart = _visibleGridStart(constraints);
       final visibleEnd =
           constraints.scrollOffset + constraints.remainingPaintExtent;
@@ -2157,6 +2220,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   Future<void> _refresh() {
     if (_usesLocalScan) return _restartLocalScan();
+    _grid.clear();
     return _restartQuery(
       targetStartIndex: _pageSize,
       restoreScrollPosition: false,
@@ -2244,6 +2308,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   Future<void> _restartLocalScan({bool restoreScrollPosition = false}) async {
     if (!mounted) return;
+    if (!restoreScrollPosition) _grid.clear();
     final preserveVisibleItems =
         restoreScrollPosition && _items.isNotEmpty && _controller.hasClients;
     final restoreToken = ++_localScanRestoreToken;
@@ -2396,10 +2461,15 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     _pendingRealtimeUserDataRefreshAll = false;
     _pendingRealtimeUserDataIds.clear();
     try {
-      if (reloadLibrary) {
+      if (reloadLibrary &&
+          (!_unplayed || (!refreshAll && userDataIds.isEmpty))) {
         await _refreshPreservingPosition();
       } else {
-        await _refreshUserData(userDataIds, refreshAll: refreshAll);
+        await _refreshUserData(
+          userDataIds,
+          refreshAll: refreshAll,
+          reloadLibrary: reloadLibrary,
+        );
       }
     } catch (error, stackTrace) {
       DiagnosticLog.instance.error(
@@ -2414,33 +2484,64 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   Future<void> _refreshUserData(
     Iterable<String> itemIds, {
     bool refreshAll = false,
+    bool reloadLibrary = false,
   }) async {
     final generation = _generation;
     final state = _state;
-    if (refreshAll && state.sortBy == LibrarySortBy.playCount) {
-      await _refreshPreservingPosition();
-      return;
+    if (_unplayed && _isReloadingCurrentGeneration) {
+      await _activeReload;
+      if (!mounted || generation != _generation) return;
     }
+    final loadedItems = {
+      for (final item in _grid.heldItems) item.id: item,
+      for (final item in _items) item.id: item,
+    };
     final requestedIds = <String>{
       ...itemIds.where((id) => id.isNotEmpty),
-      if (refreshAll)
-        ..._items.map((item) => item.id).where((id) => id.isNotEmpty),
+      if (refreshAll) ...loadedItems.keys.where((id) => id.isNotEmpty),
     };
-    if (requestedIds.isEmpty) return;
-    final loadedItems = {for (final item in _items) item.id: item};
     final hasUnknownId = requestedIds.any((id) => !loadedItems.containsKey(id));
-    if (hasUnknownId &&
-        (state.sortBy == LibrarySortBy.playCount ||
-            libraryBrowseHasServerMembershipCondition(state))) {
-      await _refreshPreservingPosition();
-      return;
-    }
+    final needsReload =
+        reloadLibrary ||
+        (refreshAll && state.sortBy == LibrarySortBy.playCount) ||
+        (hasUnknownId &&
+            (state.sortBy == LibrarySortBy.playCount ||
+                libraryBrowseHasServerMembershipCondition(state)));
     final loadedRequestedIds = requestedIds
         .where(loadedItems.containsKey)
         .toSet();
-    if (loadedRequestedIds.isEmpty) return;
+    if (loadedRequestedIds.isEmpty || (needsReload && !_unplayed)) {
+      if (needsReload) await _refreshPreservingPosition();
+      return;
+    }
     final userData = await widget.api.getUserDataForItems(loadedRequestedIds);
-    if (!mounted || generation != _generation || userData.isEmpty) return;
+    if (!mounted || generation != _generation) return;
+    if (_unplayed && userData.isNotEmpty) {
+      final watched = _grid.update(
+        userData,
+        scrollable:
+            _controller.hasClients && _controller.position.maxScrollExtent > 0,
+        favorites: state.scope == LibraryBrowseScope.favorites,
+      );
+      // The played flag is authoritative even if fetching replacement pages
+      // takes time. Keep only the visual card, including in the reload snapshot.
+      if (watched.isNotEmpty) {
+        final previousCount = _items.length;
+        _items.removeWhere((item) => watched.contains(item.id));
+        _seenItemIds.removeAll(watched);
+        final removed = previousCount - _items.length;
+        // Directory filtering is local, so its raw count and cursor don't move.
+        if (state.scope != LibraryBrowseScope.directory &&
+            _totalCount != null) {
+          _totalCount = math.max(0, _totalCount! - removed);
+        }
+      }
+    }
+    if (needsReload) {
+      await _refreshPreservingPosition();
+      return;
+    }
+    if (userData.isEmpty) return;
     final playCountChanged =
         state.sortBy == LibrarySortBy.playCount &&
         userData.entries.any((entry) {
@@ -2574,6 +2675,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     required _LibraryQuerySnapshot? failureSnapshot,
   }) async {
     if (!mounted || generation != _generation) return;
+    final scrollRevision = _scrollRevision;
     setState(() {
       // Keep the complete previous grid visible while _items accumulates the
       // replacement pages. Partial results must not shrink the scroll extent.
@@ -2633,7 +2735,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     if (mounted && generation == _generation) {
       setState(() {
         _reloadDisplaySnapshot = null;
-        if (previousOffset != null) {
+        if (previousOffset != null && scrollRevision == _scrollRevision) {
           _pendingPositionRestore = _LibraryPositionRestore(
             offset: previousOffset,
             generation: generation,
@@ -2728,7 +2830,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       );
       unawaited(_savePreference(_rootPreference));
     }
-    if (identical(next, _state) || next == _state) return;
+    if (identical(next, _state) || next == _state) {
+      if (event is LibraryFiltersApplied && _grid.hasTransientCards) {
+        unawaited(_refresh());
+      }
+      return;
+    }
+    _grid.clear();
     _cancelPendingLocalScanPositionRestore();
     _generation++;
     _folderCounts.clear();
@@ -2898,8 +3006,16 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     }
   }
 
+  void _finishVideoVisit(String id) {
+    if (_grid.releaseUnconfirmed(id) && mounted && !_seenItemIds.contains(id)) {
+      setState(() {});
+    }
+  }
+
   Future<void> _playFolderVideo(EmbyItem item) async {
     if (_openingFolderVideo) return;
+    if (_unplayed) _grid.remember(item);
+    final scrollRevision = _scrollRevision;
     final api = widget.api;
     final state = _state;
     final folderId = widget.view.id;
@@ -2913,7 +3029,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     const end = (videos: <EmbyItem>[], hasMore: false);
     final queue = FolderPlaybackQueue(
       api: api,
-      initialItems: _displayItems.where(isFolderVideo).toList(),
+      initialItems: _grid.cards
+          .where(
+            (card) =>
+                isFolderVideo(card) &&
+                (card.id == item.id || !_unplayed || !card.userData.isPlayed),
+          )
+          .toList(),
       hasMore: _hasMore,
       loadPage: () async {
         if (!active || !sameFolder()) return end;
@@ -2953,14 +3075,22 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     } finally {
       active = false;
       _openingFolderVideo = false;
+      if (queue.openedIds.isEmpty || !sameFolder()) _finishVideoVisit(item.id);
     }
     if (!sameFolder() || queue.openedIds.isEmpty) return;
     try {
       await _refreshUserData(queue.openedIds);
     } catch (error, stackTrace) {
       _reportUserDataRefreshFailure(error, stackTrace);
+    } finally {
+      _finishVideoVisit(item.id);
     }
-    if (sameFolder()) _scheduleViewerPositionRestore(queue.currentItemId);
+    if (sameFolder()) {
+      _scheduleViewerPositionRestore(
+        queue.currentItemId,
+        scrollRevision: scrollRevision,
+      );
+    }
   }
 
   void _selectMore(_LibraryMoreAction action) {
@@ -3180,12 +3310,15 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       case LibraryEntryAction.playFolderVideo:
         await _playFolderVideo(item);
       case LibraryEntryAction.openDetail:
+        if (_unplayed) _grid.remember(item);
         await _openDetails(item);
         if (!mounted) return;
         try {
           await _refreshUserData([item.id]);
         } catch (error, stackTrace) {
           _reportUserDataRefreshFailure(error, stackTrace);
+        } finally {
+          _finishVideoVisit(item.id);
         }
       case LibraryEntryAction.openPhoto:
         final generation = _generation;
@@ -3390,10 +3523,55 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   Widget _buildGrid(LibraryGridGeometry geometry) {
-    final items = _displayItems;
-    final grid = SliverGrid(
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    LibraryGridSlots? builtSlots;
+    late SliverGrid grid;
+    return SliverPadding(
+      padding: geometry.padding,
+      sliver: SliverLayoutBuilder(
+        builder: (context, constraints) {
+          _latestGridConstraints = constraints;
+          _latestGridGeometry = geometry;
+          final delta = current && _grid.hasTransientCards
+              ? _grid.layout(
+                  constraints,
+                  geometry.getLayout(constraints)
+                      as SliverGridRegularTileLayout,
+                )
+              : 0.0;
+          if (delta != 0) _keepNewPosition(_controller.offset + delta);
+          if (_grid.cards.isEmpty) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _grid.cards.isEmpty) setState(() {});
+            });
+          }
+          if (!identical(builtSlots, _grid.slots)) {
+            builtSlots = _grid.slots;
+            grid = _buildGridCards(geometry, _grid.cards, _grid.slots);
+          }
+          if (delta == 0) {
+            _schedulePositionUpdate(
+              constraints: constraints,
+              geometry: geometry,
+            );
+            _schedulePendingPositionRestore();
+          }
+          return _GridCorrection(delta: delta, child: grid);
+        },
+      ),
+    );
+  }
+
+  SliverGrid _buildGridCards(
+    LibraryGridGeometry geometry,
+    List<EmbyItem> items,
+    LibraryGridSlots slots,
+  ) {
+    return SliverGrid(
       gridDelegate: geometry,
-      delegate: SliverChildBuilderDelegate((context, index) {
+      delegate: SliverChildBuilderDelegate((context, slot) {
+        final index = slots.cardForSlot(slot);
+        if (index == null) return const SizedBox.shrink();
         final item = items[index];
         final count = widget.api.confirmedPartCount(item.id);
         if (_selectedGridDensity == LibraryViewDensity.details &&
@@ -3417,19 +3595,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
             landscape: geometry is LibraryLandscapeGridGeometry,
           ),
         };
-      }, childCount: items.length),
-    );
-    return SliverPadding(
-      padding: geometry.padding,
-      sliver: SliverLayoutBuilder(
-        builder: (context, constraints) {
-          _latestGridConstraints = constraints;
-          _latestGridGeometry = geometry;
-          _schedulePositionUpdate(constraints: constraints, geometry: geometry);
-          _schedulePendingPositionRestore();
-          return grid;
-        },
-      ),
+      }, childCount: items.length + slots.firstRowBlanks),
     );
   }
 
@@ -3579,6 +3745,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   Future<void> _showQuickActions(EmbyItem item) {
+    if (_unplayed) _grid.remember(item);
     final folderVideo =
         resolveLibraryEntryAction(widget.profile, _state.scope, item) ==
         LibraryEntryAction.playFolderVideo;
@@ -3590,7 +3757,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       onPlay: folderVideo ? () => _playFolderVideo(item) : null,
       onDetails: folderVideo ? () => _openDetails(item) : null,
       refresh: () => _refreshUserData([item.id]),
-    );
+    ).whenComplete(() => _finishVideoVisit(item.id));
   }
 
   Widget _directoryBreadcrumbs() => SingleChildScrollView(
@@ -3620,6 +3787,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   @override
   Widget build(BuildContext context) {
     final largeIPadLandscape = _isLargeIPadLandscape(context);
+    _grid.bind(_displayItems);
     final geometry = _gridGeometry(context, largeIPadLandscape);
     final title = _state.facet?.name ?? widget.view.name;
     final navigationActions = widget.navigationActions;
@@ -3716,7 +3884,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                         ),
                       ),
                     ),
-                  if (_displayItems.isEmpty || _loadingDensity)
+                  if (_grid.cards.isEmpty || _loadingDensity)
                     SliverLayoutBuilder(
                       builder: (context, constraints) {
                         _schedulePendingPositionRestore();
@@ -3735,7 +3903,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                   else
                     _buildGrid(geometry),
                   if (!_loadingDensity &&
-                      _displayItems.isNotEmpty &&
+                      _grid.cards.isNotEmpty &&
                       (_loading ||
                           _loadFailed ||
                           _isReloadingCurrentGeneration))
