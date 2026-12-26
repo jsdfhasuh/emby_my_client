@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/server_scope.dart';
+import '../photos/photo_viewing_delay.dart';
 
 class LibraryCategorySettings {
   const LibraryCategorySettings({
@@ -11,6 +12,7 @@ class LibraryCategorySettings {
     this.showFavorites = true,
     this.showFolders = true,
     this.showHomeSpotlight = true,
+    this.photoViewingDelay = PhotoViewingDelay.defaultValue,
   });
 
   final bool showMovies;
@@ -20,6 +22,7 @@ class LibraryCategorySettings {
   final bool showFavorites;
   final bool showFolders;
   final bool showHomeSpotlight;
+  final PhotoViewingDelay photoViewingDelay;
 
   LibraryCategorySettings copyWith({
     bool? showMovies,
@@ -29,6 +32,7 @@ class LibraryCategorySettings {
     bool? showFavorites,
     bool? showFolders,
     bool? showHomeSpotlight,
+    PhotoViewingDelay? photoViewingDelay,
   }) => LibraryCategorySettings(
     showMovies: showMovies ?? this.showMovies,
     showSeries: showSeries ?? this.showSeries,
@@ -37,6 +41,7 @@ class LibraryCategorySettings {
     showFavorites: showFavorites ?? this.showFavorites,
     showFolders: showFolders ?? this.showFolders,
     showHomeSpotlight: showHomeSpotlight ?? this.showHomeSpotlight,
+    photoViewingDelay: photoViewingDelay ?? this.photoViewingDelay,
   );
 
   @override
@@ -48,7 +53,8 @@ class LibraryCategorySettings {
       other.showPhotos == showPhotos &&
       other.showFavorites == showFavorites &&
       other.showFolders == showFolders &&
-      other.showHomeSpotlight == showHomeSpotlight;
+      other.showHomeSpotlight == showHomeSpotlight &&
+      other.photoViewingDelay == photoViewingDelay;
 
   @override
   int get hashCode => Object.hash(
@@ -59,6 +65,7 @@ class LibraryCategorySettings {
     showFavorites,
     showFolders,
     showHomeSpotlight,
+    photoViewingDelay,
   );
 }
 
@@ -103,6 +110,9 @@ class SharedPreferencesLibraryCategorySettingsStore
       showHomeSpotlight:
           await _preferences.getBool(_spotlightKey(scope)) ??
           defaults.showHomeSpotlight,
+      photoViewingDelay: PhotoViewingDelay.fromMilliseconds(
+        await _preferences.getInt(_photoViewingDelayKey(scope)),
+      ),
     );
   }
 
@@ -116,6 +126,10 @@ class SharedPreferencesLibraryCategorySettingsStore
       _preferences.setBool(_key(scope, 'favorites'), settings.showFavorites),
       _preferences.setBool(_key(scope, 'folders'), settings.showFolders),
       _preferences.setBool(_spotlightKey(scope), settings.showHomeSpotlight),
+      _preferences.setInt(
+        _photoViewingDelayKey(scope),
+        settings.photoViewingDelay.duration.inMilliseconds,
+      ),
     ]);
   }
 
@@ -129,6 +143,7 @@ class SharedPreferencesLibraryCategorySettingsStore
       _preferences.remove(_key(scope, 'favorites')),
       _preferences.remove(_key(scope, 'folders')),
       _preferences.remove(_spotlightKey(scope)),
+      _preferences.remove(_photoViewingDelayKey(scope)),
     ]);
   }
 
@@ -137,6 +152,9 @@ class SharedPreferencesLibraryCategorySettingsStore
 
   String _spotlightKey(ServerScope scope) =>
       'home.${scope.databaseKey}.spotlight';
+
+  String _photoViewingDelayKey(ServerScope scope) =>
+      'library.${scope.databaseKey}.photoViewingDelayMs';
 }
 
 class MemoryLibraryCategorySettingsStore

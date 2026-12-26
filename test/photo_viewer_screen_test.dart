@@ -7,6 +7,8 @@ import 'package:emby_my_client/library/library_pagination_strategy.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/playback/inline_playback_session.dart';
 import 'package:emby_my_client/photos/photo_sequence_source.dart';
+import 'package:emby_my_client/photos/photo_viewing_delay.dart';
+import 'package:emby_my_client/settings/library_category_settings.dart';
 import 'package:emby_my_client/state/app_controller.dart';
 import 'package:emby_my_client/settings/library_sort_preferences.dart';
 import 'package:emby_my_client/ui/photos/inline_video_page.dart';
@@ -156,7 +158,7 @@ void main() {
       tester
           .widget<ZoomablePhotoPage>(find.byType(ZoomablePhotoPage))
           .onDisplayReadyChanged!(true);
-      await tester.pump(const Duration(milliseconds: 999));
+      await tester.pump(const Duration(milliseconds: 299));
       expect(requests, isEmpty);
       await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
@@ -176,6 +178,82 @@ void main() {
       expect(restoredSystemUi, isTrue);
       expect(returnedResult?.userDataChangedItemIds, {_photo1.id});
       expect(returnedResult?.rawItems.single.userData.isPlayed, isTrue);
+    },
+  );
+
+  testWidgets(
+    'immediate marking from settings waits for display and survives a page turn',
+    (tester) async {
+      final preferences = SharedPreferencesAsyncTestBackend.install();
+      addTearDown(preferences.restore);
+      final writes = <RequestOptions>[];
+      final save = Completer<void>();
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) async {
+              if (options.method == 'GET') {
+                handler.resolve(_photoStatusResponse(options, viewed: true));
+                return;
+              }
+              writes.add(options);
+              await save.future;
+              handler.resolve(
+                Response<dynamic>(requestOptions: options, statusCode: 204),
+              );
+            },
+          ),
+        );
+      final api = _WorkspaceApi(_session, dio: dio);
+      final controller = _WorkspaceController(api);
+      addTearDown(controller.dispose);
+      addTearDown(api.dispose);
+      await tester.pumpWidget(EmbyClientApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('设置'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('0.3 秒'), findsOneWidget);
+      await tester.tap(find.text('图片自动标记为已查看'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<PhotoViewingDelay>, '立即'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('立即标记'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push<void>(
+            MaterialPageRoute(
+              builder: (_) => PhotoViewerScreen(
+                api: api,
+                source: _viewerSource(
+                  items: const [_photo1, _photo2],
+                  initialItemId: _photo1.id,
+                ),
+              ),
+            ),
+          );
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+      tester
+          .widget<ZoomablePhotoPage>(find.byType(ZoomablePhotoPage))
+          .onDisplayReadyChanged!(true);
+      await tester.pump(Duration.zero);
+      expect(writes.single.path, '/Users/user-1/PlayedItems/photo-1');
+      await tester.tap(find.byTooltip('下一个'));
+      await tester.pumpAndSettle();
+      save.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Photo 2'), findsOneWidget);
+      expect(find.text('未查看'), findsOneWidget);
+      await tester.tap(find.byTooltip('上一个'));
+      await tester.pumpAndSettle();
+      expect(find.text('已查看'), findsOneWidget);
+      expect(writes, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
@@ -1444,6 +1522,18 @@ class _WorkspaceController extends AppController {
   @override
   EmbySession get session => _api.session;
 
+  @override
+  LibraryCategorySettings libraryCategorySettings =
+      const LibraryCategorySettings();
+
+  @override
+  Future<void> updateLibraryCategorySettings(
+    LibraryCategorySettings settings,
+  ) async {
+    libraryCategorySettings = settings;
+    notifyListeners();
+  }
+
   void replaceWorkspace(EmbyApi api) {
     _api = api;
     notifyListeners();
@@ -1451,7 +1541,7 @@ class _WorkspaceController extends AppController {
 }
 
 class _WorkspaceApi extends EmbyApi {
-  _WorkspaceApi(super.session) : super(dio: Dio());
+  _WorkspaceApi(super.session, {Dio? dio}) : super(dio: dio ?? Dio());
 
   @override
   Future<HomeData> getHomeBase() async =>

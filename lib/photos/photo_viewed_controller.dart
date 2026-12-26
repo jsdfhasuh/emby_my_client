@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/diagnostic_log.dart';
 import '../models/emby_models.dart';
+import 'photo_viewing_delay.dart';
 
 typedef PhotoViewedWriter = Future<void> Function(String itemId, bool viewed);
 
@@ -13,8 +14,9 @@ class PhotoViewedController extends ChangeNotifier {
   PhotoViewedController({
     required PhotoViewedWriter writeViewed,
     required void Function(String itemId, bool viewed) onSaved,
-    this.viewingDelay = const Duration(seconds: 1),
-  }) : _writeViewed = writeViewed,
+    Duration? viewingDelay,
+  }) : viewingDelay = viewingDelay ?? PhotoViewingDelay.defaultValue.duration,
+       _writeViewed = writeViewed,
        _onSaved = onSaved;
 
   final PhotoViewedWriter _writeViewed;

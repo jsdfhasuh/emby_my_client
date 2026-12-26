@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'photos/photo_viewing_delay_scope.dart';
 import 'playback/cache/playback_cache_storage_scope.dart';
 import 'playback/playback_diagnostics_test_overrides_scope.dart';
 import 'playback/playback_settings_scope.dart';
@@ -37,7 +38,13 @@ class EmbyClientApp extends StatelessWidget {
               repository: controller.playbackSettingsRepository,
               child: SubtitlePreferencesRepositoryScope(
                 repository: controller.subtitlePreferencesRepository,
-                child: child ?? const SizedBox.shrink(),
+                child: PhotoViewingDelayScope(
+                  delay: controller
+                      .libraryCategorySettings
+                      .photoViewingDelay
+                      .duration,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             ),
           ),

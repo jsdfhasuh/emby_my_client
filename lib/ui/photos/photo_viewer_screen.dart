@@ -21,6 +21,7 @@ import '../../playback/playback_diagnostics_test_overrides_scope.dart';
 import '../../playback/playback_settings_scope.dart';
 import '../../photos/photo_viewer_controller.dart';
 import '../../photos/photo_viewed_controller.dart';
+import '../../photos/photo_viewing_delay_scope.dart';
 import '../../photos/photo_sequence_source.dart';
 import 'inline_video_page.dart';
 import '../media_playback_launcher.dart';
@@ -149,6 +150,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       prefetcher: prefetcher,
     );
     _photoViewed = PhotoViewedController(
+      viewingDelay: PhotoViewingDelayScope.maybeOf(context),
       writeViewed: _writePhotoViewed,
       onSaved: _controller.recordPhotoViewed,
     );

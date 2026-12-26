@@ -1,5 +1,6 @@
 import 'package:emby_my_client/core/server_scope.dart';
 import 'package:emby_my_client/models/emby_models.dart';
+import 'package:emby_my_client/photos/photo_viewing_delay.dart';
 import 'package:emby_my_client/playback/cache/playback_cache_storage.dart';
 import 'package:emby_my_client/playback/playback_settings_repository.dart';
 import 'package:emby_my_client/settings/library_category_settings.dart';
@@ -28,6 +29,24 @@ void main() {
     expect((await store.load(_firstScope)).showFolders, isFalse);
     expect((await store.load(_firstScope)).showHomeSpotlight, isFalse);
     expect(await store.load(_secondScope), const LibraryCategorySettings());
+  });
+
+  test('photo viewing delay is saved and cleared per account', () async {
+    final backend = SharedPreferencesAsyncTestBackend.install();
+    addTearDown(backend.restore);
+    final store = SharedPreferencesLibraryCategorySettingsStore(
+      preferences: backend.preferences,
+    );
+    final defaults = await store.load(_firstScope);
+    expect(defaults.photoViewingDelay.duration.inMilliseconds, 300);
+    for (final delay in PhotoViewingDelay.values) {
+      final settings = defaults.copyWith(photoViewingDelay: delay);
+      await store.save(_firstScope, settings);
+      expect((await store.load(_firstScope)).photoViewingDelay, delay);
+      expect(await store.load(_secondScope), defaults);
+    }
+    await store.clear(_firstScope);
+    expect(await store.load(_firstScope), defaults);
   });
 
   test(
@@ -142,6 +161,8 @@ void main() {
           .value,
       isTrue,
     );
+    await tester.scrollUntilVisible(find.text('目录'), 150);
+    await tester.pumpAndSettle();
     expect(find.widgetWithText(SwitchListTile, '目录'), findsOneWidget);
     expect(find.widgetWithText(SwitchListTile, '图片'), findsOneWidget);
     expect(find.widgetWithText(SwitchListTile, '文件夹'), findsNothing);

@@ -4,6 +4,7 @@ import '../core/diagnostic_log.dart';
 import '../models/emby_models.dart';
 import '../downloads/download_connection.dart';
 import 'downloads/download_connection_screen.dart';
+import '../photos/photo_viewing_delay.dart';
 import '../playback/cache/playback_cache_settings.dart';
 import '../playback/cache/playback_cache_storage.dart';
 import '../playback/playback_settings.dart';
@@ -198,6 +199,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: _settings.showHomeSpotlight,
               onChanged: (value) =>
                   _update(_settings.copyWith(showHomeSpotlight: value)),
+            ),
+            PopupMenuButton<PhotoViewingDelay>(
+              tooltip: '选择图片停留时间',
+              enabled: !_saving && !_deletingAccountData,
+              initialValue: _settings.photoViewingDelay,
+              onSelected: (delay) =>
+                  _update(_settings.copyWith(photoViewingDelay: delay)),
+              itemBuilder: (_) => [
+                for (final delay in PhotoViewingDelay.values)
+                  CheckedPopupMenuItem(
+                    value: delay,
+                    checked: delay == _settings.photoViewingDelay,
+                    child: Text(delay.label),
+                  ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.timer_outlined),
+                title: const Text('图片自动标记为已查看'),
+                subtitle: Text(
+                  _settings.photoViewingDelay == PhotoViewingDelay.immediate
+                      ? '大图显示并停稳后立即标记'
+                      : '大图显示并停稳 ${_settings.photoViewingDelay.label} 后标记',
+                ),
+                trailing: const Icon(Icons.arrow_drop_down),
+              ),
             ),
             const Divider(),
             Padding(

@@ -5,7 +5,7 @@ import 'package:emby_my_client/photos/photo_viewed_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('only the displayed current photo is marked after one second', (
+  testWidgets('only the displayed current photo is marked after 300 ms', (
     tester,
   ) async {
     final writes = <(String, bool)>[];
@@ -21,7 +21,7 @@ void main() {
     expect(writes, isEmpty);
 
     controller.imageDisplayed('current', true);
-    await tester.pump(const Duration(milliseconds: 999));
+    await tester.pump(const Duration(milliseconds: 299));
     expect(writes, isEmpty);
     await tester.pump(const Duration(milliseconds: 1));
     expect(writes, [('current', true)]);
@@ -48,7 +48,7 @@ void main() {
       addTearDown(controller.dispose);
       controller.activate(_photo('quick'));
       controller.imageDisplayed('quick', true);
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 200));
       controller.activate(_photo('failed'));
       controller.imageDisplayed('failed', false);
       await tester.pump(const Duration(seconds: 2));
@@ -65,6 +65,7 @@ void main() {
   ) async {
     final writes = <String>[];
     final controller = PhotoViewedController(
+      viewingDelay: const Duration(seconds: 1),
       writeViewed: (id, viewed) async => writes.add(id),
       onSaved: (_, _) {},
     );
@@ -174,7 +175,7 @@ void main() {
     );
     controller.activate(_photo('photo'));
     controller.imageDisplayed('photo', true);
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 200));
     controller.dispose();
     await tester.pump(const Duration(seconds: 2));
     expect(writes, isEmpty);
