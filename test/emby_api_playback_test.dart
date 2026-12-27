@@ -1754,6 +1754,79 @@ void main() {
       expect((requests.single.data as Map)['SubtitleStreamIndex'], -1);
     });
 
+    for (final (seconds, serverPlayed, shouldMark) in const [
+      (89, false, false),
+      (90, false, true),
+      (90, true, false),
+    ]) {
+      test(
+        'stop at $seconds% checks server Played=$serverPlayed before marking',
+        () async {
+          final requests = <RequestOptions>[];
+          final api = _api((options, handler) {
+            requests.add(options);
+            handler.resolve(
+              _response(options, {
+                'Items': [
+                  {
+                    'Id': _item.id,
+                    'Name': _item.name,
+                    'Type': _item.type,
+                    'UserData': {'Played': serverPlayed},
+                  },
+                ],
+              }),
+            );
+          });
+          addTearDown(api.dispose);
+          final reporter = PlaybackSessionReporter(api: api, item: _item)
+            ..activate(
+              _plan(
+                method: PlayMethod.directPlay,
+                playSessionId: 'visit',
+              ).copyWith(duration: const Duration(seconds: 100)),
+            );
+          await reporter.reportStart(Duration.zero, isPaused: false);
+          await reporter.stop(Duration(seconds: seconds));
+          expect(requests.map((request) => request.path), [
+            '/Sessions/Playing',
+            '/Sessions/Playing/Stopped',
+            if (seconds >= 90) '/Users/user-1/Items',
+            if (shouldMark) '/Users/user-1/PlayedItems/item-1',
+          ]);
+          expect(requests[1].data['PositionTicks'], seconds * 10000000);
+        },
+      );
+    }
+
+    test(
+      'unknown duration and live streams cannot trigger a percentage mark',
+      () async {
+        final requests = <RequestOptions>[];
+        final api = _api((options, handler) {
+          requests.add(options);
+          handler.resolve(_response(options, const {}));
+        });
+        addTearDown(api.dispose);
+        for (final live in [false, true]) {
+          final reporter =
+              PlaybackSessionReporter(api: api, item: _itemWithoutRuntime)
+                ..activate(
+                  _plan(
+                    method: PlayMethod.directPlay,
+                    playSessionId: 'visit',
+                    liveStreamId: live ? 'live-1' : null,
+                  ).copyWith(
+                    duration: live ? const Duration(seconds: 100) : null,
+                  ),
+                );
+          await reporter.reportStart(Duration.zero, isPaused: false);
+          await reporter.stop(const Duration(seconds: 96));
+        }
+        expect(requests.where((r) => r.path.startsWith('/Users/')), isEmpty);
+      },
+    );
+
     test('reports stop and cleanup at most once', () async {
       final requests = <RequestOptions>[];
       final api = _api((options, handler) {

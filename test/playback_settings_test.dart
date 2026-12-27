@@ -12,6 +12,7 @@ void main() {
       seekForwardSeconds: 30,
       horizontalSwipeSeekSpanSeconds: 600,
       seekPreviewMode: SeekPreviewMode.serverOnly,
+      playedThresholdPercent: 93,
       playbackRate: 1.5,
       videoFit: 'cover',
       orientation: PlaybackOrientation.portrait,
@@ -37,6 +38,7 @@ void main() {
     expect(restored.seekForwardSeconds, 30);
     expect(restored.horizontalSwipeSeekSpanSeconds, 600);
     expect(restored.seekPreviewMode, SeekPreviewMode.serverOnly);
+    expect(restored.playedThresholdPercent, 93);
     expect(restored.playbackRate, 1.5);
     expect(restored.videoFit, 'cover');
     expect(restored.orientation, PlaybackOrientation.portrait);
@@ -92,6 +94,28 @@ void main() {
       PlaybackOrientation.automatic,
     );
   });
+
+  test(
+    'played threshold migrates old preferences and accepts whole percents',
+    () {
+      expect(const PlaybackSettings().playedThresholdPercent, 90);
+      for (final value in [null, -1, 0, 101, 'invalid']) {
+        final settings = PlaybackSettings.fromJson({
+          'playedThresholdPercent': value,
+        });
+        expect(settings.playedThresholdPercent, 90);
+      }
+      for (final percent in [1, 85, 90, 99, 100]) {
+        final edited = PlaybackSettings(
+          playedThresholdPercent: percent,
+        ).copyWith(playbackRate: 2);
+        expect(
+          PlaybackSettings.fromJson(edited.toJson()).playedThresholdPercent,
+          percent,
+        );
+      }
+    },
+  );
 
   test('seek steps accept supported values and reject stale values', () {
     final supported = PlaybackSettings.fromJson({

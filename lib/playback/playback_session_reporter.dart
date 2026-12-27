@@ -5,6 +5,7 @@ import 'dart:async';
 import '../core/diagnostic_log.dart';
 import '../data/emby_api.dart';
 import '../models/emby_models.dart';
+import 'playback_settings.dart';
 
 abstract interface class PlaybackReporter {
   void activate(PlaybackPlan plan);
@@ -18,8 +19,47 @@ abstract interface class PlaybackReporter {
   Future<void> cleanup(PlaybackPlan plan);
 }
 
-class PlaybackSessionReporter implements PlaybackReporter {
-  PlaybackSessionReporter({required this.api, required this.item, this.trace});
+/// One instance per video. A later rewind or the engine resetting to zero at
+/// end of file must not undo a completion already observed in this visit.
+abstract class PlaybackProgressReporter implements PlaybackReporter {
+  PlaybackProgressReporter({
+    int playedThresholdPercent = defaultPlayedThresholdPercent,
+  }) : playedThresholdPercent = normalizePlayedThresholdPercent(
+         playedThresholdPercent,
+       );
+
+  final int playedThresholdPercent;
+  int? get runtimeTicks;
+  int? _engineTicks;
+  bool _reached = false;
+  bool get thresholdReached => _reached;
+
+  bool recordPosition(
+    Duration position, {
+    Duration? duration,
+    bool completed = false,
+  }) {
+    if (_reached) return true;
+    if (duration != null && duration > Duration.zero) {
+      _engineTicks = duration.inMicroseconds * 10;
+    }
+    final ticks = _engineTicks ?? runtimeTicks;
+    _reached =
+        completed ||
+        (ticks != null &&
+            ticks > 0 &&
+            position.inMicroseconds * 1000 >= ticks * playedThresholdPercent);
+    return _reached;
+  }
+}
+
+class PlaybackSessionReporter extends PlaybackProgressReporter {
+  PlaybackSessionReporter({
+    required this.api,
+    required this.item,
+    this.trace,
+    super.playedThresholdPercent,
+  });
   final StrmTrace? trace;
 
   final EmbyApi api;
@@ -30,6 +70,15 @@ class PlaybackSessionReporter implements PlaybackReporter {
 
   PlaybackPlan? get plan => _cycle?.plan;
   bool get hasStarted => _cycle?.started ?? false;
+  bool _checkedDuringPlayback = false;
+
+  @override
+  int? get runtimeTicks {
+    final duration = plan?.duration;
+    return duration != null && duration > Duration.zero
+        ? duration.inMicroseconds * 10
+        : item.runTimeTicks;
+  }
 
   @override
   void activate(PlaybackPlan plan) {
@@ -100,7 +149,41 @@ class PlaybackSessionReporter implements PlaybackReporter {
         position: position,
         isPaused: isPaused,
       );
+      if (!cycle.stopped &&
+          !_checkedDuringPlayback &&
+          recordPosition(position)) {
+        _checkedDuringPlayback = true;
+        await _ensurePlayed(cycle);
+      }
     });
+  }
+
+  Future<void> _ensurePlayed(_PlaybackReportingCycle cycle) async {
+    // Normal Emby progress/stop reports may already have marked this video.
+    // Never mark a multipart title based on just one physical file.
+    if (!api.isSessionActive ||
+        !identical(cycle, _cycle) ||
+        !item.isPlayable ||
+        item.userData.isPlayed ||
+        (cycle.plan.liveStreamId?.isNotEmpty ?? false) ||
+        item.hasAdditionalParts ||
+        api.knownMultipart(item.id)?.isMultipart == true) {
+      return;
+    }
+    try {
+      final data = await api.getUserDataForItems([item.id]);
+      if (!api.isSessionActive ||
+          !identical(cycle, _cycle) ||
+          data[item.id]?.isPlayed != false) {
+        return;
+      }
+      await api.userData.setPlayed(item.id, played: true);
+    } catch (error) {
+      DiagnosticLog.instance.warning(
+        'playback',
+        'event=playback_mark_played_failed errorType=${error.runtimeType}',
+      );
+    }
   }
 
   @override
@@ -146,6 +229,11 @@ class PlaybackSessionReporter implements PlaybackReporter {
             'event=playback_stopped_report_failed '
                 'errorType=${error.runtimeType}',
           );
+        }
+        // Stopped can race the first threshold report or update the server's
+        // resume state. Read it back after the final position has been sent.
+        if (cycle.started && recordPosition(position)) {
+          await _ensurePlayed(cycle);
         }
       }
     } finally {

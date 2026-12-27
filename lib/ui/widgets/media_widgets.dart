@@ -165,6 +165,7 @@ class MediaPosterCard extends StatelessWidget {
     required this.onTap,
     this.onLongPress,
     this.confirmedPartCount,
+    this.showProgress = true,
     this.width = 132,
   });
 
@@ -173,6 +174,7 @@ class MediaPosterCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final int? confirmedPartCount;
+  final bool showProgress;
   final double width;
 
   static double minimumMetadataHeight(BuildContext context) {
@@ -243,7 +245,7 @@ class MediaPosterCard extends StatelessWidget {
                       item: item,
                       confirmedPartCount: confirmedPartCount,
                     ),
-                    if (item.progress > 0 && item.progress < 1)
+                    if (showProgress && item.progress > 0 && item.progress < 1)
                       Positioned(
                         left: 0,
                         right: 0,
@@ -297,6 +299,7 @@ class MediaLandscapeCard extends StatelessWidget {
     this.onLongPress,
     this.confirmedPartCount,
     this.subtitleOverride,
+    this.showProgress = true,
     this.width = 280,
   });
 
@@ -307,6 +310,7 @@ class MediaLandscapeCard extends StatelessWidget {
   final VoidCallback? onLongPress;
   final int? confirmedPartCount;
   final String? subtitleOverride;
+  final bool showProgress;
   final double width;
 
   static double minimumMetadataHeight(BuildContext context) {
@@ -393,7 +397,7 @@ class MediaLandscapeCard extends StatelessWidget {
                       confirmedPartCount: confirmedPartCount,
                       endInset: onPlay == null ? 7 : 54,
                     ),
-                    if (item.progress > 0 && item.progress < 1)
+                    if (showProgress && item.progress > 0 && item.progress < 1)
                       Positioned(
                         left: 0,
                         right: 0,

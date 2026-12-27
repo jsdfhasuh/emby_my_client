@@ -5,9 +5,10 @@ import '../playback/playback_session_reporter.dart';
 typedef OfflineProgressWriter =
     Future<void> Function(Duration position, bool played);
 
-class OfflinePlaybackReporter implements PlaybackReporter {
+class OfflinePlaybackReporter extends PlaybackProgressReporter {
   OfflinePlaybackReporter({
     required this.item,
+    super.playedThresholdPercent,
     required OfflineProgressWriter writeProgress,
   }) : _writeProgress = writeProgress;
 
@@ -36,12 +37,9 @@ class OfflinePlaybackReporter implements PlaybackReporter {
   @override
   Future<void> cleanup(PlaybackPlan plan) async {}
 
-  Future<void> _save(Duration position) {
-    final runtimeTicks = item.metadata.runTimeTicks;
-    final played =
-        runtimeTicks != null &&
-        runtimeTicks > 0 &&
-        position.inMicroseconds * 10 >= runtimeTicks * 0.9;
-    return _writeProgress(position, played);
-  }
+  @override
+  int? get runtimeTicks => item.metadata.runTimeTicks;
+
+  Future<void> _save(Duration position) =>
+      _writeProgress(position, recordPosition(position));
 }

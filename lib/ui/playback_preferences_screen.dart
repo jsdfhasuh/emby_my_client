@@ -123,6 +123,7 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
           horizontalSwipeSeekSpanSeconds:
               _settings.horizontalSwipeSeekSpanSeconds,
           seekPreviewMode: _settings.seekPreviewMode,
+          playedThresholdPercent: _settings.playedThresholdPercent,
           playbackRate: _settings.playbackRate,
           videoFit: _settings.videoFit,
           orientation: _settings.orientation,
@@ -308,6 +309,7 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
                               _settings.copyWith(seekPreviewMode: value),
                             ),
                           ),
+                          _playedThresholdField(),
                         ]),
                         const SizedBox(height: 28),
                         _sectionTitle(context, '同步'),
@@ -400,6 +402,53 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
   void _update(PlaybackSettings settings) {
     if (_saving) return;
     setState(() => _settings = settings);
+  }
+
+  Widget _playedThresholdField() {
+    final percent = _settings.playedThresholdPercent;
+    void select(int value) =>
+        _update(_settings.copyWith(playedThresholdPercent: value));
+    return InputDecorator(
+      decoration: InputDecoration(
+        enabled: !_saving,
+        labelText: '播放完成比例',
+        helperText: '达到此进度后标为已播放，视频会继续播放',
+        helperMaxLines: 2,
+        border: const OutlineInputBorder(),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: '降低 1%',
+            icon: const Icon(Icons.remove),
+            onPressed: _saving || percent == 1
+                ? null
+                : () => select(percent - 1),
+          ),
+          Expanded(
+            child: Slider(
+              key: const ValueKey('playback-played-threshold'),
+              min: 1,
+              max: 100,
+              divisions: 99,
+              value: percent.toDouble(),
+              label: '$percent%',
+              semanticFormatterCallback: (value) => '${value.round()}%',
+              onChanged: _saving ? null : (value) => select(value.round()),
+            ),
+          ),
+          IconButton(
+            tooltip: '提高 1%',
+            icon: const Icon(Icons.add),
+            onPressed: _saving || percent == 100
+                ? null
+                : () => select(percent + 1),
+          ),
+          Text('$percent%'),
+        ],
+      ),
+    );
   }
 
   Widget _sectionTitle(BuildContext context, String label) => Padding(

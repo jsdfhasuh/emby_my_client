@@ -50,6 +50,7 @@ class PlaybackSettingsPatch {
     this.seekForwardSeconds,
     this.horizontalSwipeSeekSpanSeconds,
     this.seekPreviewMode,
+    this.playedThresholdPercent,
     this.playbackRate,
     this.videoFit,
     this.orientation,
@@ -69,6 +70,7 @@ class PlaybackSettingsPatch {
   final int? seekForwardSeconds;
   final int? horizontalSwipeSeekSpanSeconds;
   final SeekPreviewMode? seekPreviewMode;
+  final int? playedThresholdPercent;
   final double? playbackRate;
   final String? videoFit;
   final PlaybackOrientation? orientation;
@@ -88,6 +90,7 @@ class PlaybackSettingsPatch {
     seekForwardSeconds: seekForwardSeconds,
     horizontalSwipeSeekSpanSeconds: horizontalSwipeSeekSpanSeconds,
     seekPreviewMode: seekPreviewMode,
+    playedThresholdPercent: playedThresholdPercent,
     playbackRate: playbackRate,
     videoFit: videoFit,
     orientation: orientation,

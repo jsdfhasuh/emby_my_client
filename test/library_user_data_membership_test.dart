@@ -28,7 +28,7 @@ void main() {
     (LibraryViewDensity.poster, 5),
   ]) {
     testWidgets(
-      'unplayed keeps visible cards in place across $columns columns',
+      'unplayed keeps watched cards in place until refresh ($columns columns)',
       (tester) async {
         _setCompactView(tester);
         final ipad = columns > 2;
@@ -53,11 +53,23 @@ void main() {
         expect(stride, greaterThan(0));
         final originalOffset = position.pixels;
         final watchedRect = tester.getRect(_itemFinder(watched));
+        final progress = find.descendant(
+          of: _itemFinder(watched),
+          matching: find.byType(LinearProgressIndicator),
+        );
+        api.updateUserData(watched, const EmbyUserData(playedPercentage: 42));
+        socket.emitUserData([watched]);
+        await _pumpRealtime(tester);
+        expect(progress, findsOneWidget);
+        expect(_playedCheck(watched), findsNothing);
         final navigator = Navigator.of(
           tester.element(find.byType(LibraryBrowseScreen)),
         );
         await _coverLibrary(tester, navigator);
-        api.updateUserData(watched, const EmbyUserData(isPlayed: true));
+        api.updateUserData(
+          watched,
+          const EmbyUserData(isPlayed: true, playedPercentage: 97),
+        );
         socket.emitUserData([watched]);
         await _pumpRealtime(tester);
         for (var route = 0; route < 2; route++) {
@@ -71,15 +83,10 @@ void main() {
         expect(state.debugTotalCount, 124);
         expect(tester.getRect(_itemFinder(watched)), watchedRect);
         expect(tester.getTopLeft(anchor), original);
-        expect(
-          find.descendant(
-            of: _itemFinder(watched),
-            matching: find.byIcon(Icons.check),
-          ),
-          findsOneWidget,
-        );
+        expect(_playedCheck(watched), findsOneWidget);
+        expect(progress, findsNothing);
 
-        // While a row is even partially visible, it must not be compacted.
+        // Crossing either viewport edge must not change the scroll offset.
         position.jumpTo(originalOffset + 70);
         await tester.pump();
         expect(_itemFinder(watched), findsOneWidget);
@@ -92,24 +99,27 @@ void main() {
           closeTo(original.dy - distance, .01),
         );
         await tester.pumpAndSettle();
+        expect(position.pixels, closeTo(originalOffset + distance, .01));
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getTopLeft(_itemFinder('item-${columns - 1}')).dy,
+          tester.getTopLeft(_itemFinder('item-0')).dy,
+        );
+        position.jumpTo(originalOffset);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(_itemFinder(watched)), watchedRect);
+        expect(_playedCheck(watched), findsOneWidget);
+        expect(progress, findsNothing);
+        expect(tester.getTopLeft(anchor), original);
+
+        await state.debugRefresh();
+        await tester.pumpAndSettle();
         position.jumpTo(originalOffset);
         await tester.pumpAndSettle();
         expect(_itemFinder(watched), findsNothing);
-        expect(anchor, findsOneWidget);
-        position.jumpTo(0);
-        await tester.pumpAndSettle();
-        if (columns > 1) {
-          expect(
-            tester.getTopLeft(_itemFinder('item-${columns - 1}')).dy,
-            greaterThan(tester.getTopLeft(_itemFinder('item-0')).dy),
-          );
-          await state.debugRefresh();
-          await tester.pumpAndSettle();
-          expect(
-            tester.getTopLeft(_itemFinder('item-${columns - 1}')).dy,
-            tester.getTopLeft(_itemFinder('item-0')).dy,
-          );
-        }
+        final successor = columns == 1 ? 'item-21' : 'item-22';
+        expect(tester.getRect(_itemFinder(successor)), watchedRect);
         await _disposeLibrary(tester, api);
       },
     );
@@ -163,7 +173,7 @@ void main() {
   );
 
   testWidgets(
-    'successive top removals close a complete row without moving the next posters',
+    'consecutive completions survive pagination and a background refresh',
     (tester) async {
       _setCompactView(tester);
       final socket = _FakeEmbySocket();
@@ -190,12 +200,23 @@ void main() {
         expect(tester.getTopLeft(next).dx, before.dx);
         expect(tester.getTopLeft(next).dy, closeTo(before.dy - stride, .01));
       }
-      expect(position.pixels, closeTo(originalOffset + stride, .01));
-      position.jumpTo(0);
+      expect(position.pixels, closeTo(originalOffset + 2 * stride, .01));
+      await _scrollToItem(tester, 'item-124');
+      socket.emitLibraryChanged(itemsUpdated: ['item-22']);
+      await _pumpRealtime(tester);
+      final state =
+          tester.state(find.byType(LibraryBrowseScreen))
+              as LibraryBrowseDebugState;
+      expect(state.debugLoadedItemIds, hasLength(123));
+      expect(state.debugLoadedItemIds.toSet(), hasLength(123));
+      expect(state.debugTotalCount, 123);
+      position.jumpTo(originalOffset);
       await tester.pumpAndSettle();
+      expect(_playedCheck('item-20'), findsOneWidget);
+      expect(_playedCheck('item-22'), findsOneWidget);
       expect(
-        tester.getTopLeft(_itemFinder('item-0')).dy,
-        tester.getTopLeft(_itemFinder('item-1')).dy,
+        tester.getTopLeft(_itemFinder('item-20')).dx,
+        tester.getTopLeft(_itemFinder('item-22')).dx,
       );
       await _disposeLibrary(tester, api);
     },
@@ -242,7 +263,7 @@ void main() {
     },
   );
 
-  testWidgets('unplayed removes only below the viewport when scrolling back', (
+  testWidgets('scrolling back past a watched video keeps its original row', (
     tester,
   ) async {
     _setCompactView(tester);
@@ -268,13 +289,14 @@ void main() {
     expect(tester.getTopLeft(anchor), original + const Offset(0, 470));
     position.jumpTo(originalOffset);
     await tester.pumpAndSettle();
-    expect(watched, findsNothing);
-    expect(tester.getTopLeft(_itemFinder('item-24')), before);
+    expect(tester.getTopLeft(watched), before);
+    expect(_playedCheck('item-23'), findsOneWidget);
+    expect(tester.getTopLeft(anchor), original);
     await _disposeLibrary(tester, api);
   });
 
   testWidgets(
-    'a delayed unplayed reload respects a new drag and removes a batch above it',
+    'a delayed unplayed reload respects a new drag and keeps the watched batch',
     (tester) async {
       _setCompactView(tester);
       final socket = _FakeEmbySocket();
@@ -302,7 +324,7 @@ void main() {
       await gesture.moveBy(const Offset(0, -325));
       await tester.pump();
       // The old page is still being displayed while the request is blocked.
-      expect(_itemFinder('item-71'), findsNothing);
+      expect(_itemFinder('item-71').hitTestable(), findsNothing);
       final before = tester.getTopLeft(anchor);
       gate.complete();
       api.mediaPageGate = null;
@@ -314,12 +336,11 @@ void main() {
       expect(tester.getTopLeft(anchor), before - const Offset(0, 45));
       await gesture.up();
       await tester.pumpAndSettle();
-      position.jumpTo(previous - 92);
+      position.jumpTo(previous);
       await tester.pumpAndSettle();
-      expect(_itemFinder('item-69'), findsOneWidget);
+      expect(_playedCheck('item-70'), findsOneWidget);
+      expect(_playedCheck('item-71'), findsOneWidget);
       expect(_itemFinder('item-72'), findsOneWidget);
-      expect(_itemFinder('item-70'), findsNothing);
-      expect(_itemFinder('item-71'), findsNothing);
       await _disposeLibrary(tester, api);
     },
   );
@@ -649,9 +670,19 @@ void main() {
       socket.emitUserData(['target']);
       await _pumpRealtime(tester);
 
-      expect(_itemFinder('target'), findsNothing);
+      final state =
+          tester.state(find.byType(LibraryBrowseScreen))
+              as LibraryBrowseDebugState;
+      expect(state.debugLoadedItemIds, isEmpty);
       expect(api.userDataCalls, 1);
       expect(api.mediaCalls, 2);
+      if (transition.state.playedFilter == LibraryPlayedFilter.unplayed) {
+        expect(_playedCheck('target'), findsOneWidget);
+        // Leaving the list ends the visit, even when it held the last video.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _pumpLibrary(tester, api, transition.state);
+      }
+      expect(_itemFinder('target'), findsNothing);
       await _disposeLibrary(tester, api);
     });
   }
@@ -872,7 +903,7 @@ void main() {
   });
 
   testWidgets(
-    'completed scan filters a played item immediately but retains its visible card',
+    'completed scan filters a played item but keeps its card after scrolling',
     (tester) async {
       _setCompactView(tester);
       final socket = _FakeEmbySocket();
@@ -932,7 +963,7 @@ void main() {
       await tester.pumpAndSettle();
       position.jumpTo(previousOffset);
       await tester.pumpAndSettle();
-      expect(_itemFinder('item-70'), findsNothing);
+      expect(_playedCheck('item-70'), findsOneWidget);
       await _disposeLibrary(tester, api, scanService: scanService);
     },
   );
@@ -1550,6 +1581,9 @@ Finder _verticalScrollable() => find.byWidgetPredicate(
 
 Finder _itemFinder(String id) =>
     find.byKey(ValueKey<String>('library-item-$id'));
+
+Finder _playedCheck(String id) =>
+    find.descendant(of: _itemFinder(id), matching: find.byIcon(Icons.check));
 
 Dio _testDio() => Dio()
   ..interceptors.add(

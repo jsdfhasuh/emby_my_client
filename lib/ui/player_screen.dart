@@ -559,6 +559,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         resolver: OfflinePlaybackResolver(offlineItem),
         reporter: OfflinePlaybackReporter(
           item: offlineItem,
+          playedThresholdPercent: _settings.playedThresholdPercent,
           writeProgress: (position, played) => downloads.recordOfflineProgress(
             offlineItem,
             position,

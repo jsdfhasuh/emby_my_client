@@ -1,42 +1,20 @@
-import 'dart:math' as math;
-
-import 'package:flutter/rendering.dart';
-
 import '../models/emby_models.dart';
 
-/// Slots include trailing blanks on the first row and videos still on screen.
-/// Neither counts towards the server's filtered result or its paging cursor.
+/// Checked cards keep their display index but do not count as unplayed results.
 class LibraryGridSlots {
-  const LibraryGridSlots({
-    this.columns = 1,
-    this.firstRowBlanks = 0,
-    this.retained = const [],
-  });
+  const LibraryGridSlots({this.retained = const []});
 
-  final int columns;
-  final int firstRowBlanks;
   final List<int> retained;
 
-  int get extraCount => firstRowBlanks + retained.length;
+  int get extraCount => retained.length;
 
-  int slotForCard(int index) =>
-      index < columns - firstRowBlanks ? index : index + firstRowBlanks;
-
-  int? cardForSlot(int slot) {
-    if (slot >= columns) return slot - firstRowBlanks;
-    return slot < columns - firstRowBlanks ? slot : null;
-  }
-
-  int resultsBefore(int slot) {
-    final cards = slot >= columns
-        ? slot - firstRowBlanks
-        : math.min(slot, columns - firstRowBlanks);
-    return cards - retained.takeWhile((index) => index < cards).length;
-  }
+  int resultsBefore(int slot) =>
+      slot - retained.takeWhile((index) => index < slot).length;
 }
 
-/// Display-only state for one unplayed query. The authoritative result can
-/// change behind a detail/player route before its final user data arrives.
+/// Keep watched videos in place for this visit, even when the player is on top
+/// or the card scrolls off screen. Only a fresh query or explicit refresh
+/// clears the retained positions.
 class LibraryUnplayedGrid {
   final _held = <String, ({int index, EmbyItem item})>{};
   String? _openedId;
@@ -44,7 +22,7 @@ class LibraryUnplayedGrid {
   LibraryGridSlots slots = const LibraryGridSlots();
 
   Iterable<EmbyItem> get heldItems => _held.values.map((entry) => entry.item);
-  bool get hasTransientCards => _held.isNotEmpty || slots.firstRowBlanks > 0;
+  bool get hasHeldCards => _held.isNotEmpty;
 
   void clear() {
     _held.clear();
@@ -70,7 +48,6 @@ class LibraryUnplayedGrid {
 
   Set<String> update(
     Map<String, EmbyUserData> changes, {
-    required bool scrollable,
     required bool favorites,
   }) {
     final watched = <String>{};
@@ -79,9 +56,7 @@ class LibraryUnplayedGrid {
       if (data == null || !card.isPlayable || card.isPhoto) continue;
       if (favorites && !data.isFavorite) {
         _held.remove(card.id);
-      } else if (_held.containsKey(card.id) ||
-          (data.isPlayed &&
-              (_openedId != null || (scrollable && cards.length > 1)))) {
+      } else if (data.isPlayed || _held.containsKey(card.id)) {
         // Keep a tapped item through intermediate progress updates, even
         // when a library change reaches us before the final played flag.
         _held[card.id] = (index: index, item: card.copyWith(userData: data));
@@ -120,59 +95,6 @@ class LibraryUnplayedGrid {
       }
       cards.addAll(results.skip(next));
     }
-    slots = LibraryGridSlots(
-      columns: slots.columns,
-      firstRowBlanks: cards.isEmpty ? 0 : slots.firstRowBlanks,
-      retained: retained,
-    );
-  }
-
-  /// Compact towards the edge a row left. A full row removed above the
-  /// viewport needs a layout correction, including every single-column row.
-  double layout(
-    SliverConstraints constraints,
-    SliverGridRegularTileLayout grid,
-  ) {
-    final columns = grid.crossAxisCount;
-    if (slots.columns != columns) {
-      slots = LibraryGridSlots(columns: columns, retained: slots.retained);
-    }
-    if (slots.retained.isEmpty || constraints.remainingPaintExtent <= 0) {
-      return 0;
-    }
-    final start = constraints.scrollOffset + math.max(0.0, constraints.overlap);
-    final end = constraints.scrollOffset + constraints.remainingPaintExtent;
-    if (end <= start) return 0;
-    var above = 0;
-    final removed = <String>{};
-    final remaining = <int>[];
-    for (final index in slots.retained) {
-      final tile = grid.getGeometryForChildIndex(slots.slotForCard(index));
-      final before = tile.trailingScrollOffset <= start;
-      final item = cards[index];
-      if (item.userData.isPlayed && (before || tile.scrollOffset >= end)) {
-        if (before) above++;
-        _held.remove(item.id);
-        removed.add(item.id);
-      } else {
-        remaining.add(index - removed.length);
-      }
-    }
-    if (removed.isEmpty) return 0;
-    cards.removeWhere((item) => removed.contains(item.id));
-    if (_held.isNotEmpty) {
-      for (final (index, item) in cards.indexed) {
-        if (_held.containsKey(item.id)) {
-          _held[item.id] = (index: index, item: item);
-        }
-      }
-    }
-    final blanks = slots.firstRowBlanks + above;
-    slots = LibraryGridSlots(
-      columns: columns,
-      firstRowBlanks: cards.isEmpty ? 0 : blanks % columns,
-      retained: remaining,
-    );
-    return -(blanks ~/ columns) * grid.mainAxisStride;
+    slots = LibraryGridSlots(retained: retained);
   }
 }

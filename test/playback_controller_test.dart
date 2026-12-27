@@ -802,6 +802,55 @@ void main() {
     },
   );
 
+  for (final percent in [83, 100]) {
+    test(
+      'online playback marks at $percent% without ending playback early',
+      () async {
+        final requests = <RequestOptions>[];
+        final api = _api(requests);
+        addTearDown(api.dispose);
+        final engine = _FakeEngine();
+        engine.onOpen = (_) =>
+            engine.durationController.add(const Duration(seconds: 100));
+        final controller = PlaybackSessionBootstrap.createOnlineController(
+          api: api,
+          item: _plainItem,
+          engine: engine,
+          session: PlaybackItemSession.forTest('played-threshold'),
+          settings: PlaybackSettings(playedThresholdPercent: percent),
+        );
+        addTearDown(controller.shutdown);
+        await controller.start(subtitleDisabled: true);
+        final played = requests.where(
+          (r) => r.path.endsWith('/PlayedItems/item-1'),
+        );
+        engine.positionController.add(
+          Duration(milliseconds: percent * 1000 - 1),
+        );
+        await controller.pause();
+        expect(played, isEmpty);
+        await controller.play();
+        if (percent == 100) {
+          // An engine can signal EOF before its last sampled position hits 100%.
+          engine.completedController.add(true);
+        } else {
+          engine.positionController.add(Duration(seconds: percent));
+          expect(controller.state.isCompleted, isFalse);
+          expect(controller.state.phase, PlaybackPhase.ready);
+          expect(engine.stopCalls, 0);
+        }
+        await _waitUntil(() => played.isNotEmpty);
+        engine.positionController.add(const Duration(seconds: 2));
+        await controller.shutdown();
+        expect(played.single.method, 'POST');
+        final stopped = requests.singleWhere(
+          (r) => r.path.endsWith('/Playing/Stopped'),
+        );
+        expect(stopped.data['PositionTicks'], 20000000);
+      },
+    );
+  }
+
   test(
     'online bootstrap honors sleep expiry during asynchronous setup',
     () async {
@@ -2832,10 +2881,31 @@ EmbyApi _api(
   int? defaultSubtitleStreamIndex,
 }) {
   final dio = Dio();
+  var played = false;
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (options, handler) {
         requests.add(options);
+        if (options.path.endsWith('/PlayedItems/item-1')) played = true;
+        if (options.method == 'GET' && options.path.endsWith('/Items')) {
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'Items': [
+                  {
+                    'Id': 'item-1',
+                    'Name': 'Movie',
+                    'Type': 'Movie',
+                    'UserData': {'Played': played},
+                  },
+                ],
+              },
+            ),
+          );
+          return;
+        }
         if (options.method == 'GET' && options.path.contains('/Users/')) {
           handler.resolve(
             Response<dynamic>(

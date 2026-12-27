@@ -64,6 +64,17 @@ void main() {
       (await repository.load(_session)).settings.orientation,
       PlaybackOrientation.automatic,
     );
+    final threshold = find.byKey(const ValueKey('playback-played-threshold'));
+    await tester.ensureVisible(threshold);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(threshold).value, 90);
+    await tester.tap(find.byTooltip('降低 1%'));
+    await tester.pumpAndSettle();
+    expect(find.text('89%'), findsOneWidget);
+    expect(
+      (await repository.load(_session)).settings.playedThresholdPercent,
+      90,
+    );
     final yellow = find.byKey(
       const ValueKey('playback-subtitle-color-4294967040'),
     );
@@ -77,6 +88,7 @@ void main() {
     expect(saved.seekForwardSeconds, 60);
     expect(saved.horizontalSwipeSeekSpanSeconds, 300);
     expect(saved.seekPreviewMode, SeekPreviewMode.off);
+    expect(saved.playedThresholdPercent, 89);
     expect(saved.playbackRate, 1.5);
     expect(saved.orientation, PlaybackOrientation.portrait);
     expect(saved.subtitleColor, 0xFFFFFF00);
@@ -90,6 +102,7 @@ void main() {
       find.descendant(of: direction, matching: find.text('竖屏')),
       findsOneWidget,
     );
+    expect(tester.widget<Slider>(threshold).value, 89);
   });
 
   testWidgets('main settings opens playback preferences as a second level', (

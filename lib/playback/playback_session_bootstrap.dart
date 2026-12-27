@@ -46,7 +46,12 @@ abstract final class PlaybackSessionBootstrap {
         physicalSources: physicalSources,
       ),
       subtitleLoader: ExternalSubtitleLoader(api, trace: trace),
-      reporter: PlaybackSessionReporter(api: api, item: item, trace: trace),
+      reporter: PlaybackSessionReporter(
+        api: api,
+        item: item,
+        trace: trace,
+        playedThresholdPercent: settings.playedThresholdPercent,
+      ),
       playbackHeaders: api.playbackHeaders,
       engineRecreator: engineRecreator,
       onEngineDisposalUnconfirmed: onEngineDisposalUnconfirmed,

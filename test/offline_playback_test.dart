@@ -210,6 +210,28 @@ void main() {
     expect(writes.first, (const Duration(seconds: 5), false));
     expect(writes.last, (const Duration(seconds: 9), true));
   });
+
+  test(
+    'offline completion follows the account threshold and survives a rewind',
+    () async {
+      final writes = <bool>[];
+      final reporter = OfflinePlaybackReporter(
+        item: _offline('offline.mkv', runtimeTicks: 100000000),
+        playedThresholdPercent: 95,
+        writeProgress: (position, played) async => writes.add(played),
+      );
+      await reporter.reportProgress(
+        position: const Duration(milliseconds: 9499),
+        isPaused: false,
+      );
+      await reporter.reportProgress(
+        position: const Duration(milliseconds: 9500),
+        isPaused: false,
+      );
+      await reporter.stop(Duration.zero);
+      expect(writes, [false, true, true]);
+    },
+  );
 }
 
 OfflineMediaItem _offline(

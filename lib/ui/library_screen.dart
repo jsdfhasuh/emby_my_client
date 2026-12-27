@@ -297,40 +297,6 @@ class _LibraryPositionRestore {
   final int generation;
 }
 
-/// Apply a row removal in the same layout pass. A post-frame jump would
-/// display one shifted frame and also cancel an active drag or fling.
-class _GridCorrection extends SingleChildRenderObjectWidget {
-  const _GridCorrection({required this.delta, required super.child});
-
-  final double delta;
-
-  @override
-  _RenderGridCorrection createRenderObject(BuildContext context) =>
-      _RenderGridCorrection()..delta = delta;
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderGridCorrection renderObject,
-  ) {
-    if (delta != 0) {
-      renderObject.delta = delta;
-      renderObject.markNeedsLayout();
-    }
-  }
-}
-
-class _RenderGridCorrection extends RenderProxySliver {
-  double delta = 0;
-
-  @override
-  void performLayout() {
-    if (delta == 0) return super.performLayout();
-    geometry = SliverGeometry(scrollOffsetCorrection: delta);
-    delta = 0;
-  }
-}
-
 Future<EmbyItemPage> _loadLibraryMediaPage({
   required EmbyApi api,
   required String parentId,
@@ -1190,11 +1156,10 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     final constraints = _latestGridConstraints;
     String? anchor;
     if (geometry != null && constraints != null) {
-      final slot = geometry
+      final index = geometry
           .getLayout(constraints)
           .getMinChildIndexForScrollOffset(_visibleGridStart(constraints));
-      final index = _grid.slots.cardForSlot(slot);
-      if (index != null && index < _grid.cards.length) {
+      if (index < _grid.cards.length) {
         anchor = _grid.cards[index].id;
       }
     }
@@ -1838,7 +1803,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
       final targetGeometry = geometry
           .getLayout(constraints)
-          .getGeometryForChildIndex(_grid.slots.slotForCard(targetIndex));
+          .getGeometryForChildIndex(targetIndex);
       final visibleStart = _visibleGridStart(constraints);
       final visibleEnd =
           constraints.scrollOffset + constraints.remainingPaintExtent;
@@ -2519,8 +2484,6 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     if (_unplayed && userData.isNotEmpty) {
       final watched = _grid.update(
         userData,
-        scrollable:
-            _controller.hasClients && _controller.position.maxScrollExtent > 0,
         favorites: state.scope == LibraryBrowseScope.favorites,
       );
       // The played flag is authoritative even if fetching replacement pages
@@ -2831,7 +2794,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       unawaited(_savePreference(_rootPreference));
     }
     if (identical(next, _state) || next == _state) {
-      if (event is LibraryFiltersApplied && _grid.hasTransientCards) {
+      if (event is LibraryFiltersApplied && _grid.hasHeldCards) {
         unawaited(_refresh());
       }
       return;
@@ -3523,40 +3486,16 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   Widget _buildGrid(LibraryGridGeometry geometry) {
-    final current = ModalRoute.isCurrentOf(context) ?? true;
-    LibraryGridSlots? builtSlots;
-    late SliverGrid grid;
+    final grid = _buildGridCards(geometry, _grid.cards);
     return SliverPadding(
       padding: geometry.padding,
       sliver: SliverLayoutBuilder(
         builder: (context, constraints) {
           _latestGridConstraints = constraints;
           _latestGridGeometry = geometry;
-          final delta = current && _grid.hasTransientCards
-              ? _grid.layout(
-                  constraints,
-                  geometry.getLayout(constraints)
-                      as SliverGridRegularTileLayout,
-                )
-              : 0.0;
-          if (delta != 0) _keepNewPosition(_controller.offset + delta);
-          if (_grid.cards.isEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _grid.cards.isEmpty) setState(() {});
-            });
-          }
-          if (!identical(builtSlots, _grid.slots)) {
-            builtSlots = _grid.slots;
-            grid = _buildGridCards(geometry, _grid.cards, _grid.slots);
-          }
-          if (delta == 0) {
-            _schedulePositionUpdate(
-              constraints: constraints,
-              geometry: geometry,
-            );
-            _schedulePendingPositionRestore();
-          }
-          return _GridCorrection(delta: delta, child: grid);
+          _schedulePositionUpdate(constraints: constraints, geometry: geometry);
+          _schedulePendingPositionRestore();
+          return grid;
         },
       ),
     );
@@ -3565,13 +3504,10 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   SliverGrid _buildGridCards(
     LibraryGridGeometry geometry,
     List<EmbyItem> items,
-    LibraryGridSlots slots,
   ) {
     return SliverGrid(
       gridDelegate: geometry,
-      delegate: SliverChildBuilderDelegate((context, slot) {
-        final index = slots.cardForSlot(slot);
-        if (index == null) return const SizedBox.shrink();
+      delegate: SliverChildBuilderDelegate((context, index) {
         final item = items[index];
         final count = widget.api.confirmedPartCount(item.id);
         if (_selectedGridDensity == LibraryViewDensity.details &&
@@ -3595,7 +3531,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
             landscape: geometry is LibraryLandscapeGridGeometry,
           ),
         };
-      }, childCount: items.length + slots.firstRowBlanks),
+      }, childCount: items.length),
     );
   }
 
@@ -3704,10 +3640,14 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
       );
     }
+    // A retained video may still have a resume position. Its check mark
+    // takes precedence here without changing the data used for playback.
+    final showProgress = !_unplayed || !item.userData.isPlayed;
     if (landscape) {
       return MediaLandscapeCard(
         key: key,
         item: item,
+        showProgress: showProgress,
         width: double.infinity,
         imageRequest:
             widget.api.imageRequest(item, type: 'Backdrop', maxWidth: 600) ??
@@ -3720,6 +3660,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     return MediaPosterCard(
       key: key,
       item: item,
+      showProgress: showProgress,
       width: double.infinity,
       imageRequest: widget.api.imageRequest(item),
       onTap: () => _open(item),

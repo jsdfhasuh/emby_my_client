@@ -2034,6 +2034,7 @@ class PlaybackController extends ChangeNotifier {
         _operationCoordinator.updateCommittedPosition(position);
         _updateStablePlayback(position);
         _setState(_state.copyWith(position: position));
+        _checkPlayedThreshold();
         if (position > Duration.zero) _markReady();
       }),
       boundEngine.durationStream.listen((duration) {
@@ -2071,6 +2072,7 @@ class PlaybackController extends ChangeNotifier {
       }),
       boundEngine.completedStream.listen((completed) {
         if (!eventIsCurrent()) return;
+        if (completed) _checkPlayedThreshold(completed: true);
         _setState(_state.copyWith(isCompleted: completed));
       }),
       boundEngine.errorStream.listen((error) {
@@ -4318,6 +4320,24 @@ class PlaybackController extends ChangeNotifier {
         'Media did not become ready within ${readyTimeout.inSeconds}s',
       ),
     );
+  }
+
+  void _checkPlayedThreshold({bool completed = false}) {
+    final progress = reporter;
+    if (_state.phase != PlaybackPhase.ready ||
+        progress is! PlaybackProgressReporter ||
+        progress.thresholdReached) {
+      return;
+    }
+    // Only committed engine positions count. Leave EOF, queue changes and
+    // sleep timers to the normal playback lifecycle.
+    if (progress.recordPosition(
+      _state.position,
+      duration: _state.duration,
+      completed: completed,
+    )) {
+      unawaited(_reportProgress());
+    }
   }
 
   void _startProgressTimer() {
