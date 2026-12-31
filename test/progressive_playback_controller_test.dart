@@ -43,6 +43,51 @@ void main() {
     _expectSingleStop(fixture, original);
   });
 
+  for (final pauseDuringReplay in [false, true]) {
+    test(
+      'explicit replay reopens completed input once, paused=$pauseDuringReplay',
+      () async {
+        final engine = _ControlledEngine();
+        final fixture = _Fixture(engine);
+        final controller = fixture.controller;
+        await controller.start(subtitleDisabled: true);
+        final original = controller.state.plan!;
+        final end = original.duration!;
+        engine.position.add(end);
+        engine.playing.add(false);
+        engine.completed.add(true);
+        expect(controller.state.isCompleted, isTrue);
+        expect(engine.controlledOpens, hasLength(1));
+
+        final stopGate = Completer<void>();
+        engine.stopGate = stopGate.future;
+        final replay = controller.playOrPause();
+        await _until(() => engine.stopCalls == 1);
+        final repeated = controller.play();
+        if (pauseDuringReplay) await controller.pause();
+        stopGate.complete();
+        await Future.wait([replay, repeated]);
+
+        expect(engine.stopCalls, 1);
+        expect(engine.playCalls, 0);
+        expect(engine.prepared, hasLength(2));
+        expect(engine.controlledOpens, hasLength(2));
+        expect(engine.controlledOpens.last.play, !pauseDuringReplay);
+        expect(engine.nativeOpens, isEmpty);
+        expect(engine.seekPositions, isEmpty);
+        expect(controller.state.phase, PlaybackPhase.ready);
+        expect(controller.state.isCompleted, isFalse);
+        expect(controller.state.isPlaying, !pauseDuringReplay);
+        expect(controller.state.position, Duration.zero);
+        _expectSingleStop(fixture, original, position: end);
+        final starts = fixture.reports('/Sessions/Playing');
+        expect(starts, hasLength(2));
+        expect(starts.last.data['PositionTicks'], 0);
+        expect(starts.last.data['IsPaused'], pauseDuringReplay);
+      },
+    );
+  }
+
   for (final code in [
     'range_unsupported',
     'native_unavailable',
@@ -805,6 +850,7 @@ class _NativeEngine implements PlaybackEngine {
   final position = StreamController<Duration>.broadcast(sync: true);
   final duration = StreamController<Duration>.broadcast(sync: true);
   final playing = StreamController<bool>.broadcast(sync: true);
+  final completed = StreamController<bool>.broadcast(sync: true);
   final nativeOpens = <_NativeOpen>[];
   final seekPositions = <Duration>[];
   final events = <String>[];
@@ -827,7 +873,7 @@ class _NativeEngine implements PlaybackEngine {
   @override
   Stream<bool> get bufferingStream => const Stream.empty();
   @override
-  Stream<bool> get completedStream => const Stream.empty();
+  Stream<bool> get completedStream => completed.stream;
   @override
   Stream<String> get errorStream => const Stream.empty();
   @override
@@ -911,7 +957,12 @@ class _NativeEngine implements PlaybackEngine {
   Future<void> dispose() async {
     if (disposed) return;
     disposed = true;
-    await Future.wait([position.close(), duration.close(), playing.close()]);
+    await Future.wait([
+      position.close(),
+      duration.close(),
+      playing.close(),
+      completed.close(),
+    ]);
   }
 }
 

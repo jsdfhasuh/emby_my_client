@@ -117,6 +117,24 @@ void main() {
     },
   );
 
+  test('continuous playback confirmation is opt-in and survives edits', () {
+    expect(const PlaybackSettings().continuousPlaybackIdleMinutes, 0);
+    expect(PlaybackSettings.fromJson({}).continuousPlaybackIdleMinutes, 0);
+    for (final value in [null, -1, 4, 15.5, 'invalid']) {
+      final settings = PlaybackSettings.fromJson({
+        'continuousPlaybackIdleMinutes': value,
+      });
+      expect(settings.continuousPlaybackIdleMinutes, 0);
+    }
+    for (final minutes in [0, 15, 30, 60, 120]) {
+      final edited = const PlaybackSettings(continuousPlaybackIdleMinutes: 60)
+          .copyWith(continuousPlaybackIdleMinutes: minutes)
+          .copyWith(playbackRate: 2);
+      final restored = PlaybackSettings.fromJson(edited.toJson());
+      expect(restored.continuousPlaybackIdleMinutes, minutes);
+    }
+  });
+
   test('seek steps accept supported values and reject stale values', () {
     final supported = PlaybackSettings.fromJson({
       'seekBackwardSeconds': 60,

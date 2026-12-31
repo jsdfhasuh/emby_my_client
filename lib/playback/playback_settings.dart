@@ -3,7 +3,13 @@ import 'horizontal_scrub_mapping.dart';
 import 'seek_preview_mode.dart';
 
 const playbackSeekStepSecondsOptions = <int>[5, 10, 15, 30, 60];
+const continuousPlaybackIdleMinuteOptions = <int>[0, 15, 30, 60, 120];
 const defaultPlayedThresholdPercent = 90;
+
+int _validIdleMinutes(Object? value) =>
+    value is int && continuousPlaybackIdleMinuteOptions.contains(value)
+    ? value
+    : 0;
 
 int normalizePlayedThresholdPercent(int? value) =>
     value != null && value >= 1 && value <= 100
@@ -27,6 +33,7 @@ class PlaybackSettings {
     this.horizontalSwipeSeekSpanSeconds = defaultHorizontalSwipeSeekSpanSeconds,
     this.seekPreviewMode = SeekPreviewMode.serverOnly,
     this.playedThresholdPercent = defaultPlayedThresholdPercent,
+    this.continuousPlaybackIdleMinutes = 0,
     this.playbackRate = 1,
     this.videoFit = 'contain',
     this.orientation = PlaybackOrientation.automatic,
@@ -47,6 +54,7 @@ class PlaybackSettings {
   final int horizontalSwipeSeekSpanSeconds;
   final SeekPreviewMode seekPreviewMode;
   final int playedThresholdPercent;
+  final int continuousPlaybackIdleMinutes;
   final double playbackRate;
   final String videoFit;
   final PlaybackOrientation orientation;
@@ -78,6 +86,7 @@ class PlaybackSettings {
     int? horizontalSwipeSeekSpanSeconds,
     SeekPreviewMode? seekPreviewMode,
     int? playedThresholdPercent,
+    int? continuousPlaybackIdleMinutes,
     double? playbackRate,
     String? videoFit,
     PlaybackOrientation? orientation,
@@ -100,6 +109,9 @@ class PlaybackSettings {
     seekPreviewMode: (seekPreviewMode ?? this.seekPreviewMode).normalized,
     playedThresholdPercent: normalizePlayedThresholdPercent(
       playedThresholdPercent ?? this.playedThresholdPercent,
+    ),
+    continuousPlaybackIdleMinutes: _validIdleMinutes(
+      continuousPlaybackIdleMinutes ?? this.continuousPlaybackIdleMinutes,
     ),
     playbackRate: playbackRate ?? this.playbackRate,
     videoFit: videoFit ?? this.videoFit,
@@ -130,6 +142,9 @@ class PlaybackSettings {
     playedThresholdPercent: normalizePlayedThresholdPercent(
       _asInt(json['playedThresholdPercent']),
     ),
+    continuousPlaybackIdleMinutes: _validIdleMinutes(
+      json['continuousPlaybackIdleMinutes'],
+    ),
     playbackRate: _asDouble(json['playbackRate']) ?? 1,
     videoFit: json['videoFit']?.toString() ?? 'contain',
     orientation: switch (json['orientation']) {
@@ -159,6 +174,9 @@ class PlaybackSettings {
     'seekPreviewMode': seekPreviewMode.normalized.name,
     'playedThresholdPercent': normalizePlayedThresholdPercent(
       playedThresholdPercent,
+    ),
+    'continuousPlaybackIdleMinutes': _validIdleMinutes(
+      continuousPlaybackIdleMinutes,
     ),
     'playbackRate': playbackRate,
     'videoFit': videoFit,

@@ -75,6 +75,21 @@ void main() {
       (await repository.load(_session)).settings.playedThresholdPercent,
       90,
     );
+    final idle = find.byKey(const ValueKey('playback-idle-confirmation'));
+    await tester.ensureVisible(idle);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: idle, matching: find.text('关闭')),
+      findsOneWidget,
+    );
+    await tester.tap(idle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('30 分钟').last);
+    await tester.pumpAndSettle();
+    expect(
+      (await repository.load(_session)).settings.continuousPlaybackIdleMinutes,
+      0,
+    );
     final yellow = find.byKey(
       const ValueKey('playback-subtitle-color-4294967040'),
     );
@@ -89,6 +104,7 @@ void main() {
     expect(saved.horizontalSwipeSeekSpanSeconds, 300);
     expect(saved.seekPreviewMode, SeekPreviewMode.off);
     expect(saved.playedThresholdPercent, 89);
+    expect(saved.continuousPlaybackIdleMinutes, 30);
     expect(saved.playbackRate, 1.5);
     expect(saved.orientation, PlaybackOrientation.portrait);
     expect(saved.subtitleColor, 0xFFFFFF00);
@@ -103,6 +119,10 @@ void main() {
       findsOneWidget,
     );
     expect(tester.widget<Slider>(threshold).value, 89);
+    expect(
+      find.descendant(of: idle, matching: find.text('30 分钟')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('main settings opens playback preferences as a second level', (

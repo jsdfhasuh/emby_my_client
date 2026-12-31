@@ -717,6 +717,83 @@ void main() {
     },
   );
 
+  testWidgets('folder autoplay has no idle or clip-count prompt by default', (
+    tester,
+  ) async {
+    final fixture = await _mount(tester, folderQueue: true);
+    await fixture.open(tester);
+    await tester.pump(const Duration(minutes: 15));
+    for (var i = 2; i <= 5; i++) {
+      fixture.finishVideo();
+      await fixture.waitForVideo(tester, i);
+      expect(find.text('还在观看吗？'), findsNothing);
+    }
+    await _close(tester);
+  });
+
+  testWidgets('idle confirmation follows user activity across folder videos', (
+    tester,
+  ) async {
+    final fixture = await _mount(tester, folderQueue: true);
+    await fixture.enableIdleConfirmation();
+    await fixture.open(tester);
+    await tester.pump(const Duration(minutes: 14));
+    await tester.tapAt(
+      tester.getTopLeft(find.byKey(const ValueKey('player-video'))) +
+          const Offset(30, 140),
+    );
+    await tester.pump(const Duration(minutes: 2));
+    fixture.finishVideo();
+    await fixture.waitForVideo(tester, 2);
+    expect(find.text('还在观看吗？'), findsNothing);
+
+    await tester.pump(const Duration(minutes: 13));
+    expect(find.text('还在观看吗？'), findsNothing);
+    fixture.finishVideo();
+    await _until(tester, () => find.text('还在观看吗？').evaluate().isNotEmpty);
+    expect(fixture.engines, hasLength(2));
+    await tester.tap(find.text('继续播放'));
+    await fixture.waitForVideo(tester, 3);
+    fixture.finishVideo();
+    await fixture.waitForVideo(tester, 4);
+
+    await tester.pump(const Duration(minutes: 15));
+    fixture.finishVideo();
+    await _until(
+      tester,
+      () => find.text('暂停连播').hitTestable().evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('暂停连播'));
+    await _flush(tester);
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.text('还在观看吗？'), findsNothing);
+    expect(fixture.engines, hasLength(4));
+    expect(
+      _diagnostics.where((line) => line.contains('event=continue_watching_')),
+      orderedEquals([
+        contains('continue_watching_shown'),
+        contains('continue_watching_accepted'),
+        contains('continue_watching_shown'),
+        contains('continue_watching_paused'),
+      ]),
+    );
+    await tester.binding.handlePopRoute();
+    await _until(tester, () => find.byType(PlayerScreen).evaluate().isEmpty);
+  });
+
+  testWidgets('idle confirmation is skipped at the end of the queue', (
+    tester,
+  ) async {
+    final fixture = await _mount(tester);
+    await fixture.enableIdleConfirmation();
+    await fixture.open(tester);
+    await tester.pump(const Duration(minutes: 15));
+    fixture.finishVideo();
+    await _until(tester, () => find.byType(PlayerScreen).evaluate().isEmpty);
+    expect(find.text('还在观看吗？'), findsNothing);
+    expect(fixture.engines, hasLength(1));
+  });
+
   testWidgets('a single episode advances when the countdown expires', (
     tester,
   ) async {
@@ -1149,6 +1226,7 @@ Future<_Fixture> _mount(
   Size size = const Size(860, 700),
   double textScale = 1,
   bool episodeQueue = false,
+  bool folderQueue = false,
   bool multipart = false,
   PlatformCapabilities capabilities = PlatformCapabilities.unsupported,
   PlayerSystemChrome? chrome,
@@ -1180,8 +1258,8 @@ Future<_Fixture> _mount(
       await Directory.systemTemp.createTemp('player-route-regression-'),
     );
   });
-  final (queue, parts) = episodeQueue
-      ? _episodeFixture(fixture, multipart: multipart)
+  final (queue, parts) = episodeQueue || folderQueue
+      ? _queueFixture(fixture, multipart: multipart, folderQueue: folderQueue)
       : (null, null);
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1253,15 +1331,16 @@ Future<_Fixture> _mount(
   return fixture;
 }
 
-(PlaybackQueue, MultipartSelection?) _episodeFixture(
+(PlaybackQueue, MultipartSelection?) _queueFixture(
   _Fixture fixture, {
   required bool multipart,
+  required bool folderQueue,
 }) {
   final origin = fixture.origin;
-  Map<String, dynamic> episode(String id, {bool credits = false}) => {
+  Map<String, dynamic> video(String id, {bool credits = false}) => {
     'Id': id,
     'Name': id,
-    'Type': 'Episode',
+    'Type': folderQueue ? 'Video' : 'Episode',
     'Path': '/generated/$id.mkv',
     'RunTimeTicks': 120000000,
     'MediaSources': [
@@ -1286,10 +1365,28 @@ Future<_Fixture> _mount(
         },
       ],
   };
-  final next = episode('generated-next');
-  final part = episode('generated-part', credits: true);
+  if (folderQueue) {
+    final items = [
+      video('generated'),
+      for (var i = 2; i <= 5; i++) video('clip-$i'),
+    ];
+    for (final item in items) {
+      origin.itemOverrides[item['Id'] as String] = item;
+    }
+    return (
+      FolderPlaybackQueue(
+        api: fixture.api,
+        initialItems: items.map(EmbyItem.fromJson).toList(),
+        hasMore: false,
+        loadPage: () async => (videos: <EmbyItem>[], hasMore: false),
+      ),
+      null,
+    );
+  }
+  final next = video('generated-next');
+  final part = video('generated-part', credits: true);
   origin.itemOverrides.addAll({
-    'generated': episode('generated', credits: !multipart),
+    'generated': video('generated', credits: !multipart),
     'generated-next': next,
     if (multipart) 'generated-part': part,
   });
@@ -1321,6 +1418,30 @@ class _Fixture {
   final engines = <_Engine>[];
   final systemUi = _SystemUi();
   final settings = PlaybackSettingsRepository(storage: _Storage());
+
+  Future<void> enableIdleConfirmation() async {
+    await settings.load(api.session);
+    await settings.patch(
+      api.session,
+      const PlaybackSettingsPatch(continuousPlaybackIdleMinutes: 15),
+    );
+  }
+
+  void finishVideo() {
+    engines.last.positions.add(const Duration(seconds: 12));
+    engines.last.completion.add(true);
+  }
+
+  Future<void> waitForVideo(WidgetTester tester, int number) async {
+    await _until(
+      tester,
+      () =>
+          engines.length == number &&
+          engines.last.isPlaying &&
+          engines.last.subtitleSelections.isNotEmpty,
+    );
+    await _flush(tester);
+  }
 
   Future<_Engine> open(WidgetTester tester) async {
     final previousRoutes = engines.length;

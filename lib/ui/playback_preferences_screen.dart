@@ -124,6 +124,8 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
               _settings.horizontalSwipeSeekSpanSeconds,
           seekPreviewMode: _settings.seekPreviewMode,
           playedThresholdPercent: _settings.playedThresholdPercent,
+          continuousPlaybackIdleMinutes:
+              _settings.continuousPlaybackIdleMinutes,
           playbackRate: _settings.playbackRate,
           videoFit: _settings.videoFit,
           orientation: _settings.orientation,
@@ -310,6 +312,23 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
                             ),
                           ),
                           _playedThresholdField(),
+                          _dropdown<int>(
+                            key: const ValueKey('playback-idle-confirmation'),
+                            label: '连播确认',
+                            icon: Icons.timer_outlined,
+                            value: _settings.continuousPlaybackIdleMinutes,
+                            options: [
+                              for (final minutes
+                                  in continuousPlaybackIdleMinuteOptions)
+                                (minutes, minutes == 0 ? '关闭' : '$minutes 分钟'),
+                            ],
+                            helperText: '无操作达到设定时长后，自动换片前询问',
+                            onChanged: (value) => _update(
+                              _settings.copyWith(
+                                continuousPlaybackIdleMinutes: value,
+                              ),
+                            ),
+                          ),
                         ]),
                         const SizedBox(height: 28),
                         _sectionTitle(context, '同步'),
@@ -494,6 +513,7 @@ class _PlaybackPreferencesScreenState extends State<PlaybackPreferencesScreen> {
       decoration: InputDecoration(
         labelText: label,
         helperText: helperText,
+        helperMaxLines: 2,
         prefixIcon: Icon(icon),
         border: const OutlineInputBorder(),
       ),

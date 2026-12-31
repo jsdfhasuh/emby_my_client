@@ -351,7 +351,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   int _trickplayResourceGeneration = 0;
   bool _completed = false;
   int? _nextCountdown;
-  int _autoPlayedCount = 0;
+  Timer? _watchingIdleTimer;
+  bool _watchingConfirmationDue = false;
   String? _error;
   String? _playbackStatus;
   bool _brightnessFailureReported = false;
@@ -398,6 +399,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       capabilities: _capabilities,
       onToggle: _togglePlay,
       onSeek: (forward) {
+        _recordViewerActivity();
         unawaited(
           _seekRelative(
             Duration(
@@ -516,6 +518,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     PlaybackDiagnostics().cacheSettingsLoaded(snapshot.settings.cache.mode);
     _settings = snapshot.settings;
     _settingsLoaded = true;
+    _recordViewerActivity();
     unawaited(_applyOrientation());
     _sessionPlaybackRate = _settings.playbackRate;
     _videoFit = _boxFit(snapshot.settings.videoFit);
@@ -889,6 +892,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final startedPlaying = !_playing && playback.isPlaying;
     final playingChanged = _playing != playback.isPlaying;
     final justCompleted = !_completed && playback.isCompleted;
+    if (_completed && !playback.isCompleted) _handledCompletion = false;
     if (playback.phase == PlaybackPhase.ready && !playback.isCompleted) {
       _lastReadyPosition = playback.position;
       if (_seekedToEnd &&
@@ -998,6 +1002,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _releasePlaybackResources() async {
     if (_playbackResourcesReleased) return;
     _playbackResourcesReleased = true;
+    _watchingIdleTimer?.cancel();
     final parts = _multipart;
     final version = _plan?.mediaSourceId;
     final position = !_completed ? _lastReadyPosition : null;
@@ -1116,9 +1121,22 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
+  void _recordViewerActivity() {
+    _watchingIdleTimer?.cancel();
+    _watchingConfirmationDue = false;
+    final minutes = _settings.continuousPlaybackIdleMinutes;
+    if (minutes <= 0 || _playbackResourcesReleased) return;
+    // Automatic queue transitions keep the same idle window. Expiration
+    // only arms the question for the next video and never pauses this one.
+    _watchingIdleTimer = Timer(Duration(minutes: minutes), () {
+      _watchingConfirmationDue = true;
+    });
+  }
+
   Future<void> _togglePlay() async {
     final controller = _playbackController;
     if (controller == null) return;
+    _recordViewerActivity();
     _pausedBySleep = false;
     await controller.playOrPause();
     if (!mounted) return;
@@ -1154,6 +1172,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     } else {
       return KeyEventResult.ignored;
     }
+    _recordViewerActivity();
     return KeyEventResult.handled;
   }
 
@@ -1276,6 +1295,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
 
+    _recordViewerActivity();
     switch (message.command.toLowerCase()) {
       case 'pause':
         await controller.pause();
@@ -1531,6 +1551,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _settings = snapshot.settings;
         _videoFit = _boxFit(snapshot.settings.videoFit);
       });
+      _recordViewerActivity();
       if (orientationChanged) unawaited(_applyOrientation(force: true));
       _settingsChanges.value++;
     }
@@ -2182,30 +2203,6 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _advanceOuterQueue({required bool automatic}) async {
     final active = _itemSession.id;
-    if (automatic && _autoPlayedCount >= 3) {
-      final keepWatching = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('还在观看吗？'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('暂停连播'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('继续播放'),
-            ),
-          ],
-        ),
-      );
-      if (keepWatching != true) {
-        if (mounted) setState(() => _autoNextCancelled = true);
-        return;
-      }
-      _autoPlayedCount = 0;
-    }
-
     EmbyItem? next;
     try {
       next = await _queue.next(_logicalItem);
@@ -2238,6 +2235,41 @@ class _PlayerScreenState extends State<PlayerScreen>
       _cancelAutoNext();
       if (automatic) await _closePlayer(PlayerExitReason.completed);
       return;
+    }
+    if (automatic && _watchingConfirmationDue) {
+      _logPlayerEvent(PlayerDiagnosticEvent.continueWatchingShown);
+      final keepWatching = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('还在观看吗？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('暂停连播'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('继续播放'),
+            ),
+          ],
+        ),
+      );
+      _logPlayerEvent(switch (keepWatching) {
+        true => PlayerDiagnosticEvent.continueWatchingAccepted,
+        false => PlayerDiagnosticEvent.continueWatchingPaused,
+        null => PlayerDiagnosticEvent.continueWatchingDismissed,
+      });
+      if (!mounted ||
+          _playerSessionCoordinator.isShutdown ||
+          active != _itemSession.id ||
+          !_allowAutomaticAdvance) {
+        return;
+      }
+      _recordViewerActivity();
+      if (keepWatching != true) {
+        _cancelAutoNext();
+        return;
+      }
     }
     await _openOuterItem(next, automatic: automatic);
   }
@@ -2303,7 +2335,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
     }
     if (automatic && !_allowAutomaticAdvance) return;
-    if (automatic) _autoPlayedCount++;
     await _switchToItem(
       choice?.selection.current ?? found.root,
       choice: choice,
@@ -3843,8 +3874,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                     );
                     return Listener(
-                      onPointerDown: (event) =>
-                          _touchOrigin = event.localPosition,
+                      onPointerDown: (event) {
+                        _recordViewerActivity();
+                        _touchOrigin = event.localPosition;
+                      },
                       onPointerUp: (_) => _touchOrigin = null,
                       onPointerCancel: (_) {
                         _touchOrigin = null;

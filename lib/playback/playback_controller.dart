@@ -1169,6 +1169,14 @@ class PlaybackController extends ChangeNotifier {
     final token = _generation;
     final boundEngine = engine;
     if (!_inputAcceptsPlaybackCommands || _engineDisposed) return;
+    if (_state.phase == PlaybackPhase.ready &&
+        _state.isCompleted &&
+        _state.plan?.usesControlledInput == true) {
+      // media_kit replays a completed item by opening its old playlist URI.
+      // An embyinput handle is single-use, so prepare a fresh one instead.
+      await reconfigure(replayCompleted: true);
+      return;
+    }
     final applied = await _applyPlaybackIntent(token, boundEngine);
     if (applied && _isCurrent(token) && revision == _playbackIntentRevision) {
       await _reportProgress(isPaused: false);
@@ -1785,10 +1793,12 @@ class PlaybackController extends ChangeNotifier {
     bool clearSubtitle = false,
     int? maxStreamingBitrate,
     bool forceTranscode = false,
+    bool replayCompleted = false,
   }) {
     if (_retiring || _shuttingDown || _disposed || _engineDisposed) {
       return Future<void>.value();
     }
+    final requestedGeneration = _generation;
     return _operationCoordinator.runControlOperation(
       priority: PlaybackControlOperationPriority.userReconfigure,
       operation: (lease) async {
@@ -1798,6 +1808,13 @@ class PlaybackController extends ChangeNotifier {
             _engineDisposed ||
             !lease.isCurrent) {
           return;
+        }
+        if (replayCompleted) {
+          if (!_isCurrent(requestedGeneration) || !_state.isCompleted) return;
+          DiagnosticLog.instance.info(
+            'player',
+            'event=playback_replay outcome=started generation=$_generation',
+          );
         }
         final switchingSource =
             mediaSourceId != null &&
@@ -1897,11 +1914,20 @@ class PlaybackController extends ChangeNotifier {
         }
         if (await abandonCandidateIfStale()) return;
         try {
+          if (replayCompleted) {
+            _operationCoordinator.updateCommittedPosition(Duration.zero);
+          }
           await _startPlayback(
-            resumePosition: position,
+            resumePosition: replayCompleted ? Duration.zero : position,
             forceTranscodeInitially: forceTranscode,
             preparedPlan: candidate,
           );
+          if (replayCompleted && lease.isCurrent) {
+            DiagnosticLog.instance.info(
+              'player',
+              'event=playback_replay outcome=${_state.phase.name} generation=$_generation',
+            );
+          }
         } catch (_) {
           if (candidate != null) await reporter.cleanup(candidate);
           rethrow;
