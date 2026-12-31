@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'fixture_network.dart';
+
 Uint8List progressiveVideo() {
   Uint8List words(List<int> values) {
     final data = ByteData(values.length * 4);
@@ -108,17 +110,10 @@ class ProgressiveOrigin {
   String get origin => 'http://$host:${server.port}';
 
   static Future<ProgressiveOrigin> start({Uint8List? content}) async {
-    final interfaces = await NetworkInterface.list(
-      type: InternetAddressType.IPv4,
-    );
-    final host = interfaces
-        .expand((i) => i.addresses)
-        .firstWhere((a) => !a.isLoopback)
-        .address;
-    final server = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+    final server = await bindFixtureServer(ServerSocket.bind);
     final fixture = ProgressiveOrigin._(
       server,
-      host,
+      server.address.address,
       content ?? progressiveVideo(),
     );
     server.listen(fixture._accept);

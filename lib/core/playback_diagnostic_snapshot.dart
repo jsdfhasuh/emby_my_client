@@ -2,7 +2,15 @@ import 'diagnostic_log.dart';
 import 'export_credential_redactor.dart';
 import 'strm_diagnostics.dart';
 
-enum DiagnosticLogScope { currentPlayback, all }
+enum DiagnosticLogScope {
+  currentPlayback('本次播放', '本次播放诊断'),
+  latestFailure('最近失败', '最近失败诊断'),
+  all('全部日志', '完整调试日志');
+
+  const DiagnosticLogScope(this.label, this.reportTitle);
+  final String label;
+  final String reportTitle;
+}
 
 /// An immutable selection. Only explicit structured trace fields associate a
 /// record with playback; timestamps, nearby lines and JSON values never do.
@@ -35,12 +43,29 @@ class PlaybackDiagnosticSnapshot {
     }
     final lines = log.replaceAll('\r', '').split('\n');
     String? selected = playbackTraceId;
-    if (selected == null && resolveLatest) {
+    if (scope == DiagnosticLogScope.latestFailure) {
+      // A recoverable engine error or a cancelled request isn't a failed play.
+      selected = null;
+      for (final line in lines.reversed) {
+        if (!line.contains('event=playback_failure_snapshot ')) continue;
+        final fields = _fields(line);
+        if (fields['event'] == 'playback_failure_snapshot' &&
+            fields['outcome'] == 'failed' &&
+            fields['stale'] != 'true') {
+          selected = fields['trace'];
+          break;
+        }
+      }
+    } else if (scope == DiagnosticLogScope.currentPlayback &&
+        selected == null &&
+        resolveLatest) {
       // A late callback from an older trace must not change the selected item.
-      for (final line in lines) {
+      for (final line in lines.reversed) {
+        if (!line.contains('event=strm_entry ')) continue;
         final fields = _fields(line);
         if (fields['event'] == 'strm_entry' && fields['trace'] != null) {
           selected = fields['trace'];
+          break;
         }
       }
     }
@@ -66,7 +91,7 @@ class PlaybackDiagnosticSnapshot {
     );
   }
 
-  String get scopeLabel => scope == DiagnosticLogScope.all ? '全部日志' : '本次播放';
+  String get scopeLabel => scope.label;
 
   String get associationLabel => scope == DiagnosticLogScope.all
       ? '范围：全部日志'
@@ -81,7 +106,7 @@ class PlaybackDiagnosticSnapshot {
     if (!payload.startsWith('event=')) return const {};
     // Stop before detailed JSON: a URL or quoted payload cannot impersonate
     // a trace, event, generation or subtitle field.
-    final prefix = payload.split(' details=').first;
+    final prefix = payload.split(' details=').first.split(' message=').first;
     final fields = <String, String>{};
     for (final part in prefix.split(' ')) {
       final match = RegExp(
@@ -106,6 +131,11 @@ class PlaybackDiagnosticSummary {
     this.subtitleStage = 'unavailable',
     this.playbackStage = 'unavailable',
     this.closed = false,
+    this.failureReason,
+    this.failurePosition,
+    this.failureHttp,
+    this.failureTime,
+    this.failureAction,
   });
 
   final int? streamIndex;
@@ -115,6 +145,11 @@ class PlaybackDiagnosticSummary {
   final String subtitleStage;
   final String playbackStage;
   final bool closed;
+  final String? failureReason;
+  final Duration? failurePosition;
+  final int? failureHttp;
+  final String? failureTime;
+  final String? failureAction;
 
   factory PlaybackDiagnosticSummary.fromLines(List<String> lines) {
     int? stream, generation, downloadTask;
@@ -122,6 +157,11 @@ class PlaybackDiagnosticSummary {
     var subtitleStage = 'unavailable';
     var playbackStage = 'unavailable';
     var closed = false;
+    String? failureReason, failureStage;
+    Duration? failurePosition;
+    int? failureHttp;
+    String? failureTime, failureAction, failureAttempt;
+    final rejected = <String, String>{};
     for (final line in lines) {
       final fields = PlaybackDiagnosticSnapshot._fields(line);
       final event = fields['event'];
@@ -139,6 +179,39 @@ class PlaybackDiagnosticSummary {
       if (stage != null &&
           StrmDiagnosticSchema.enums['stage']!.contains(stage)) {
         playbackStage = stage;
+      }
+      // Native polling and the engine error can arrive in either order.
+      final attempt = fields['openAttempt'];
+      if (event == 'playback_native_open_rejected' &&
+          attempt != null &&
+          fields['stale'] == 'false') {
+        rejected[attempt] = fields['reason'] ?? 'other';
+      }
+      if (event == 'playback_failure_snapshot' &&
+          fields['outcome'] == 'failed') {
+        failureAttempt = attempt;
+        failureTime = RegExp(
+          r'^\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)',
+        ).firstMatch(line)?[1];
+        failureAction = switch (fields['lastAction']) {
+          'replay' => '重播',
+          'play' => '播放',
+          'pause' => '暂停',
+          'seek_resume' => '恢复进度',
+          'seek_recovery' => '自动恢复',
+          final String action when action.startsWith('seek_') => '跳转进度',
+          _ => null,
+        };
+        failureReason = fields['reason'] ?? 'other';
+        failureStage = playbackStage;
+        final ms = int.tryParse(fields['positionMs'] ?? '');
+        failurePosition = ms != null && ms >= 0 && ms <= 999999999999
+            ? Duration(milliseconds: ms)
+            : null;
+        final status = int.tryParse(fields['http'] ?? '');
+        failureHttp = status != null && status >= 100 && status <= 599
+            ? status
+            : null;
       }
       if (event == 'strm_subtitle' && stage == 'subtitle_download') {
         final task = int.tryParse(fields['task'] ?? '');
@@ -210,14 +283,27 @@ class PlaybackDiagnosticSummary {
         subtitleStage = 'cancelled';
       }
     }
+    if (failureReason == 'open_failed' && failureAttempt != null) {
+      failureReason = switch (rejected[failureAttempt]) {
+        'closed' => 'input_closed',
+        'cancelled' || 'retired' => 'input_expired',
+        'already_open' => 'input_already_open',
+        _ => failureReason,
+      };
+    }
     return PlaybackDiagnosticSummary(
       streamIndex: stream,
       nativeId: nativeId,
       actualFormat: actual,
       declaredFormat: declared,
       subtitleStage: subtitleStage,
-      playbackStage: playbackStage,
+      playbackStage: failureStage ?? playbackStage,
       closed: closed,
+      failureReason: failureReason,
+      failurePosition: failurePosition,
+      failureHttp: failureHttp,
+      failureTime: failureTime,
+      failureAction: failureAction,
     );
   }
 
@@ -236,6 +322,47 @@ class PlaybackDiagnosticSummary {
   };
 
   String get formatLabel => actualFormat?.toUpperCase() ?? '未确认';
+  String get failureLabel {
+    final reason = switch (failureReason) {
+      'open_failed' || 'http-open' => '播放器无法打开视频',
+      'input_closed' => '播放器尝试重新打开已关闭的视频流',
+      'input_expired' => '视频流已失效',
+      'input_already_open' => '播放器重复打开同一个视频流',
+      'native_registration' => '播放器输入注册失败',
+      'dns_failed' || 'dns-resolution' => '服务器地址解析失败',
+      'connect_failed' => '无法连接服务器',
+      'tls_certificate' => '证书验证失败',
+      'timeout' => '操作超时',
+      'truncated' || 'partial_file' => '视频数据不完整',
+      'range_unsupported' || 'invalid_range' => '服务器分段响应异常',
+      'source_changed' => '播放源发生变化',
+      'source_denied' || 'permission_denied' || 'serverDenied' => '访问被拒绝',
+      'source_server_error' ||
+      'source_http_error' ||
+      'serverError' => '服务器响应错误',
+      'noCompatibleStream' => '找不到兼容的视频流',
+      'sourceMissing' => '找不到播放源',
+      'rateLimited' => '服务器限制请求频率',
+      'out_of_memory' => '内存不足',
+      'audio_output_failed' => '音频输出失败',
+      'video_output_failed' => '视频输出失败',
+      'file_missing' => '找不到文件',
+      'decoder_missing' || 'decoder_failed' => '解码失败',
+      'invalid_media' || 'unsupported_container' => '媒体格式异常',
+      'io_error' || 'input_output_error' || 'packet_read_error' => '媒体读写失败',
+      'cache_reopen_timeout' => '调整缓存超时',
+      'recovery_failed' => '自动恢复失败',
+      _ => '原因未确认',
+    };
+    final position = failurePosition;
+    return [
+      reason,
+      if (failureHttp != null) 'HTTP $failureHttp',
+      if (position != null)
+        '${position.inMinutes}:${position.inSeconds.remainder(60).toString().padLeft(2, '0')}',
+    ].join(' · ');
+  }
+
   String get trackLabel => subtitleStage == 'disabled'
       ? '已关闭'
       : streamIndex == null

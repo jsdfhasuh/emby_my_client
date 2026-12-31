@@ -64,8 +64,10 @@ class _DiagnosticLogScreenState extends State<DiagnosticLogScreen> {
       );
       if (mounted) {
         setState(() {
-          _playbackTraceId ??= snapshot.playbackTraceId;
-          _selectionResolved = true;
+          if (_scope == DiagnosticLogScope.currentPlayback) {
+            _playbackTraceId ??= snapshot.playbackTraceId;
+            _selectionResolved = true;
+          }
           _snapshot = snapshot;
         });
       }
@@ -167,7 +169,7 @@ class _DiagnosticLogScreenState extends State<DiagnosticLogScreen> {
           ),
         if ({'ios', 'android'}.contains(_capabilities.platformName))
           IconButton(
-            tooltip: _scope == DiagnosticLogScope.all ? '导出完整调试日志' : '导出本次播放诊断',
+            tooltip: '导出${_scope.reportTitle}',
             onPressed: _loading || _snapshot == null ? null : _export,
             icon: const Icon(Icons.ios_share),
           ),
@@ -210,7 +212,7 @@ class _DiagnosticLogScreenState extends State<DiagnosticLogScreen> {
                       selected.associationLabel,
                       key: const ValueKey('diagnostic-association'),
                     ),
-                    if (_scope == DiagnosticLogScope.currentPlayback)
+                    if (_scope != DiagnosticLogScope.all && log.isNotEmpty)
                       PlaybackDiagnosticSummaryCard(summary: selected.summary),
                     const Text('显示与导出均隐藏凭据。完整日志可包含服务器地址和媒体路径。'),
                     if (selected.sourceTruncated ||
@@ -221,11 +223,12 @@ class _DiagnosticLogScreenState extends State<DiagnosticLogScreen> {
                       const Text('页面仅预览最近 64 KiB，导出保留完整的有界快照。'),
                     const SizedBox(height: 10),
                     if (log.isEmpty)
-                      Text(
-                        _scope == DiagnosticLogScope.currentPlayback
-                            ? '暂无可关联的本次播放记录。可选择全部日志查看其他诊断。'
-                            : '暂无诊断记录',
-                      ),
+                      Text(switch (_scope) {
+                        DiagnosticLogScope.latestFailure => '暂无已确认的播放失败记录。',
+                        DiagnosticLogScope.currentPlayback =>
+                          '暂无可关联的本次播放记录。可选择全部日志查看其他诊断。',
+                        DiagnosticLogScope.all => '暂无诊断记录',
+                      }),
                     SelectableText(
                       preview,
                       key: const ValueKey('diagnostic-preview'),

@@ -148,6 +148,35 @@ request headers: {"Authorization":"Bearer fixture"}
   });
 
   test(
+    'an oversized export keeps redacted failure context and recent lines',
+    () async {
+      const trace = '0123456789abcdef';
+      final log = [
+        'event=strm_entry trace=$trace',
+        'event=playback_action trace=$trace action=resume',
+        'event=strm_http trace=$trace outcome=failed password=private-value',
+        'event=strm_summary trace=$trace scope=playback outcome=closed',
+        for (var i = 0; i < 850; i++)
+          'event=strm_detail trace=$trace index=$i details=${'x' * 950}',
+      ].join('\n');
+      final report = await _service(
+        log,
+      ).buildReport(scope: DiagnosticLogScope.currentPlayback);
+      expect(report.truncated, isTrue);
+      expect(report.playbackTraceId, trace);
+      expect(report.content, contains('event=strm_entry trace=$trace'));
+      expect(report.content, contains('action=resume'));
+      expect(report.content, contains('outcome=failed'));
+      expect(report.content, isNot(contains('private-value')));
+      expect(report.content, contains('outcome=closed'));
+      expect(report.content, isNot(contains('index=0 ')));
+      expect(report.content, contains('index=849 '));
+      expect(utf8.encode(report.content).length, lessThanOrEqualTo(750 * 1024));
+      FullDiagnosticExportService.validateSnapshot(report.content);
+    },
+  );
+
+  test(
     'storage rollover marker propagates to report truncation metadata',
     () async {
       final report = await _service(

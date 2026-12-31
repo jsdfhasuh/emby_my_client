@@ -1,3 +1,4 @@
+import '../core/diagnostic_log.dart';
 import '../core/strm_diagnostics.dart';
 import 'dart:async';
 import 'dart:ffi';
@@ -55,6 +56,7 @@ class MpvSourceInput {
   final void Function(SourceInputFailure)? _onReadFailure;
   late final Timer _timer;
   final Map<int, SourceHttpInput> _inputs = {};
+  final _reportedRejections = <(bool, String)>{};
   int _nextId = 0;
   StrmTrace? _lastTrace;
   int _lastAttempt = 0;
@@ -92,6 +94,7 @@ class MpvSourceInput {
     final openAttempt = attempt ?? request.trace.nextOpen();
     if (_destroyed) throw const SourceInputException('cancelled');
     releaseAll();
+    _reportedRejections.clear();
     _lastTrace = request.trace;
     _lastAttempt = openAttempt;
     final id = ++_nextId;
@@ -130,11 +133,59 @@ class MpvSourceInput {
     final event = calloc<Int64>(4);
     try {
       // No native callback runs on Dart's thread or holds a Dart buffer.
-      while (_next(_context, event) == 1) {
+      while (true) {
+        final kind = _next(_context, event);
+        if (kind == 2) {
+          _recordOpenRejection(event[0], event[1], event[2], event[3]);
+          break;
+        }
+        if (kind != 1) break;
         unawaited(_read(event[0], event[1], event[2], event[3]));
       }
     } finally {
       calloc.free(event);
+    }
+  }
+
+  // This callback failed before the first read. It is evidence only: mpv's
+  // error stream still owns the failure and any playback recovery decision.
+  void _recordOpenRejection(int id, int reason, int result, int count) {
+    try {
+      final kind = switch (reason) {
+        1 => 'invalid_uri',
+        2 => 'missing_input',
+        3 => 'retired',
+        4 => 'closed',
+        5 => 'cancelled',
+        6 => 'already_open',
+        _ => 'other',
+      };
+      final input = _inputs[id];
+      final trace = input?.request.trace;
+      final stale =
+          input == null ||
+          input.openAttempt != trace!.currentAttempt ||
+          trace.finished ||
+          !input.request.sessionActive;
+      if (!_reportedRejections.add((stale, kind))) return;
+      // A late callback may belong to a previous item. Never associate it
+      // with the most recent trace if its original input has been released.
+      (trace?.log ?? DiagnosticLog.instance).warning(
+        'player',
+        [
+          'event=playback_native_open_rejected',
+          if (trace != null) 'trace=${trace.id}',
+          if (input != null)
+            'openAttempt=${input.openAttempt.clamp(0, 999999)}',
+          'stage=native_open',
+          'reason=$kind',
+          'code=${result == -13 ? '-13' : 'unknown'}',
+          'count=${count.clamp(1, 999999)}',
+          'stale=$stale',
+        ].join(' '),
+      );
+    } catch (_) {
+      // A diagnostic sink must never interrupt the read pump.
     }
   }
 
@@ -192,6 +243,9 @@ class MpvSourceInput {
         'outcome': 'cancelled',
       });
     }
+    // Reads are cancelled above. Drain a pending rejection before discarding
+    // the only mapping from its native id to its original playback attempt.
+    if (_inputs.isNotEmpty) _poll();
     _inputs.clear();
   }
 

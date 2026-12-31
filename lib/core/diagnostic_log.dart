@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'diagnostic_log_retention.dart';
 import 'sign_in_diagnostics.dart';
 import 'token_redactor.dart';
 
@@ -66,6 +67,8 @@ class DiagnosticLog implements SafeDiagnosticEventSource {
   int _unreportedDrops = 0;
   bool writeFailed = false;
   static const maxQueuedBytes = 256 * 1024;
+  static const _failureQueueReserve = 32 * 1024;
+  static const _maxEntryBytes = 16 * 1024;
   File? _file;
   File? _safeFile;
   Future<void> _pendingWrite = Future.value();
@@ -365,7 +368,9 @@ class DiagnosticLog implements SafeDiagnosticEventSource {
     final timestamp = DateTime.now().toIso8601String();
     final candidate = '$timestamp [$level] [$component] $clean\n';
     final candidateBytes = utf8.encode(candidate).length;
-    final entryLimit = _fileByteLimit < 16384 ? _fileByteLimit : 16384;
+    final entryLimit = _fileByteLimit < _maxEntryBytes
+        ? _fileByteLimit
+        : _maxEntryBytes;
     var line = candidate;
     if (candidateBytes > entryLimit) {
       final marker =
@@ -391,7 +396,10 @@ class DiagnosticLog implements SafeDiagnosticEventSource {
     final file = _file;
     if (file == null) return;
     final bytes = utf8.encode(line).length;
-    if (_queuedBytes + bytes > maxQueuedBytes) {
+    final pendingBytes = _queuedBytes + bytes;
+    if (pendingBytes > maxQueuedBytes ||
+        (pendingBytes > maxQueuedBytes - _failureQueueReserve &&
+            !DiagnosticLogRetention.isFailure(level, clean))) {
       droppedWrites++;
       _unreportedDrops++;
       return;
@@ -461,17 +469,16 @@ class DiagnosticLog implements SafeDiagnosticEventSource {
         '$truncationMarker retainedBytes=$_retainedFileByteLimit\n';
     final markerBytes = utf8.encode(marker).length;
     final tailBudget = _retainedFileByteLimit - markerBytes;
-    final tail = tailBudget <= 0
-        ? const DiagnosticLogTailSnapshot(
-            content: '',
-            sourceTruncated: true,
-            bytesRead: 0,
-          )
-        : await DiagnosticLogTailReader.read(
-            FileDiagnosticLogByteSource(file),
-            maxBytes: tailBudget,
-          );
-    await _replaceLogFile(file, '$marker${tail.content}');
+    // A normal rollover exceeds the file limit by at most the last append.
+    // Still bound the read if an unexpectedly large file exists on startup.
+    final tail = await DiagnosticLogTailReader.read(
+      FileDiagnosticLogByteSource(file),
+      maxBytes: _fileByteLimit + _maxEntryBytes,
+    );
+    final lines = tail.content.split('\n')..removeLast();
+    final selected = DiagnosticLogRetention.select(lines, tailBudget);
+    final content = selected.isEmpty ? '' : '${selected.join('\n')}\n';
+    await _replaceLogFile(file, '$marker$content');
   }
 
   Future<void> _replaceLogFile(File file, String content) async {

@@ -6,6 +6,7 @@ import 'package:emby_my_client/playback/source_http_input.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'source_http_input_test.dart' show fixtureRequest;
+import 'support/fixture_network.dart';
 import 'support/progressive_fixture.dart';
 
 const block = SourceHttpInput.readAheadSize;
@@ -56,14 +57,8 @@ void main() {
         content[i] = i % 251;
       }
       content.setRange(0, 12, progressiveVideo().take(12));
-      final interfaces = await NetworkInterface.list(
-        type: InternetAddressType.IPv4,
-      );
-      final host = interfaces
-          .expand((interface) => interface.addresses)
-          .firstWhere((address) => !address.isLoopback)
-          .address;
-      final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      final server = await bindFixtureServer(HttpServer.bind);
+      final host = server.address.address;
       addTearDown(() => server.close(force: true));
       final requests = <String>[];
       var initialDemandBytes = 0;

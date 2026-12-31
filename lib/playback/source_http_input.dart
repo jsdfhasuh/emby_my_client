@@ -92,26 +92,44 @@ class SourceHttpInput {
 
   String? _target;
   Map<String, Object?> _outboundHeaders = {};
-  final Map<String, (String, int)> _detailsWritten = {};
+  // One sample per stage/outcome, scoped to this input. Range offsets, body
+  // sizes and Date are expected to differ on every successful request.
+  final _detailsWritten = <(String, Object?), (String, int)>{};
   void _detail(
     String stage,
     Map<String, Object?> fields, {
     bool sampled = false,
     _HttpTransfer? transfer,
   }) {
-    final target = transfer?.target ?? _target;
-    final key = jsonEncode(fields);
-    final prior = _detailsWritten[stage];
-    if (sampled &&
-        prior != null &&
-        prior.$1 == target &&
-        _clock.elapsedMilliseconds - prior.$2 < 5000) {
-      return;
+    if (sampled) {
+      final key = (stage, fields['outcome']);
+      final headers = fields['headers'];
+      final signature = jsonEncode({
+        ...fields,
+        if (headers is Map<String, Object?>)
+          'headers': {
+            for (final entry in headers.entries)
+              if (!const {
+                HttpHeaders.rangeHeader,
+                HttpHeaders.contentRangeHeader,
+                HttpHeaders.contentLengthHeader,
+                HttpHeaders.dateHeader,
+              }.contains(entry.key.toLowerCase()))
+                entry.key: entry.value,
+          },
+      });
+      final now = _clock.elapsedMilliseconds;
+      final prior = _detailsWritten[key];
+      if (prior != null && prior.$1 == signature && now - prior.$2 < 60000) {
+        // The same 206 can still fail validation or truncate during a read.
+        // Retain the actual response and connection evidence until it finishes.
+        if (fields['outcome'] != 'started' && stage != 'request_headers') {
+          transfer?.omittedDetails[stage] = fields;
+        }
+        return;
+      }
+      _detailsWritten[key] = (signature, now);
     }
-    _detailsWritten[stage] = (
-      sampled ? target ?? key : key,
-      _clock.elapsedMilliseconds,
-    );
     request.trace.detail(
       stage,
       fields,
@@ -122,7 +140,16 @@ class SourceHttpInput {
 
   Map<String, Object?> _headers(HttpHeaders headers) {
     final result = <String, Object?>{};
-    headers.forEach((key, values) => result[key] = values);
+    headers.forEach((key, values) {
+      // Keep the header name, but never serialize quoted authorization data.
+      result[key] = switch (key.toLowerCase()) {
+        'x-emby-authorization' ||
+        'x-emby-token' ||
+        HttpHeaders.authorizationHeader ||
+        HttpHeaders.proxyAuthorizationHeader => TokenRedactor.marker,
+        _ => values,
+      };
+    });
     return result;
   }
 
@@ -770,7 +797,12 @@ class SourceHttpInput {
         stage: transfer.stage,
         status: transfer.responseStatus,
       );
-      if (!transfer.closed || timedOut) _readAheadPolicy.failed();
+      if (!transfer.closed || timedOut) {
+        _readAheadPolicy.failed();
+        for (final entry in transfer.omittedDetails.entries) {
+          transfer.detail(entry.key, entry.value);
+        }
+      }
       if (!transfer.demand && !_closed && (!transfer.cancelled || timedOut)) {
         // Background failures must not fail playback. Retry on demand using
         // the single-request path and retain all destination/validator checks.
@@ -825,6 +857,7 @@ class SourceHttpInput {
       transfer.stage = 'connect';
       transfer.target = raw;
       transfer.outboundHeaders = {};
+      transfer.omittedDetails.clear();
       TokenRedactor.registerCredentials(raw);
       transfer.detail('connect', {
         'outcome': 'started',
@@ -1097,7 +1130,7 @@ class SourceHttpInput {
       'requestUrl': transfer.target,
       'host': uri.host,
       'port': uri.port,
-    });
+    }, sampled: true);
     late List<InternetAddress> addresses;
     try {
       addresses = await InternetAddress.lookup(uri.host);
@@ -1114,7 +1147,7 @@ class SourceHttpInput {
       'host': uri.host,
       'port': uri.port,
       'addresses': addresses.map((a) => a.address).toList(),
-    });
+    }, sampled: true);
     transfer.stageEvent('dns', {
       'outcome': 'succeeded',
       'candidates': addresses.length,
@@ -1144,7 +1177,7 @@ class SourceHttpInput {
         'host': uri.host,
         'ip': address.address,
         'port': uri.port,
-      }),
+      }, sampled: true),
     );
     Socket? active;
     var cancelled = false;
@@ -1239,6 +1272,7 @@ class _HttpTransfer {
   int policyGeneration = 0;
   String? target;
   Map<String, Object?> outboundHeaders = {};
+  final omittedDetails = <String, Map<String, Object?>>{};
   late Future<_TransferResult> result;
   bool get closed => cancelled || owner._closed;
   bool contains(int position) =>

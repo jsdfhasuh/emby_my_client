@@ -89,14 +89,17 @@ class NativeFailureEvidence {
     };
     final rawPrefix = parsed?.group(1);
     final prefix = prefixes.contains(rawPrefix) ? rawPrefix : 'other';
-    final lower = safe.toLowerCase();
-    final kind = _kind(lower);
+    final kind = _kind(safe.toLowerCase());
     return 'event=playback_native_failure channel=${fromLog ? 'log' : 'error'} '
         'prefix=$prefix level=$level kind=$kind phase=${phase.name} '
         'step=${step.name} generation=${generation.clamp(0, 999999)} '
         'inputEpoch=${inputEpoch.clamp(0, 999999)} '
         'lifecycleSuspended=$lifecycleSuspended';
   }
+
+  /// Reuse the same closed vocabulary for the playback-level error event.
+  static String classify(String message) =>
+      _kind(TokenRedactor.redact(message).toLowerCase());
 
   static String _kind(String lower) {
     if (lower == 'playback cache probe did not settle') {

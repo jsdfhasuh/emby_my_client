@@ -8,6 +8,8 @@ import 'package:dio/io.dart';
 import 'package:emby_my_client/data/emby_api.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 
+import 'fixture_network.dart';
+
 /// Local-interface miniature Emby contract serving generated test bytes. No real
 /// server, account, credentials or media are accepted by this fixture.
 class SyntheticPlaybackOrigin {
@@ -32,23 +34,8 @@ class SyntheticPlaybackOrigin {
   String get origin => 'http://${_server.address.address}:${_server.port}';
 
   static Future<SyntheticPlaybackOrigin> start(Uint8List media) async {
-    // Exercise the unchanged production destination policy, which rejects
-    // loopback media URLs. Bind only the chosen host interface, not all IPs.
-    final interfaces = await NetworkInterface.list(
-      type: InternetAddressType.IPv4,
-    );
-    SocketException? lastError;
-    for (final address in interfaces.expand((i) => i.addresses)) {
-      if (address.isLoopback) continue;
-      try {
-        final server = await HttpServer.bind(address, 0);
-        return SyntheticPlaybackOrigin._(server, media);
-      } on SocketException catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError ??
-        const SocketException('No bindable IPv4 fixture interface');
+    final server = await bindFixtureServer(HttpServer.bind);
+    return SyntheticPlaybackOrigin._(server, media);
   }
 
   Map<String, dynamic> get source => {

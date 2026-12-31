@@ -1,4 +1,5 @@
 import 'diagnostic_log.dart';
+import 'strm_diagnostics.dart';
 
 enum PlayerDiagnosticEvent {
   playerRouteEnter('player_route_enter'),
@@ -66,6 +67,8 @@ enum PlayerDiagnosticErrorType {
 extension PlayerDiagnosticLog on DiagnosticLog {
   void playerEvent({
     required PlayerDiagnosticEvent event,
+    StrmTrace? trace,
+    Duration? position,
     PlayerExitReason? exitReason,
     PlayerOrientationPolicy? orientationPolicy,
     double? logicalWidth,
@@ -75,6 +78,12 @@ extension PlayerDiagnosticLog on DiagnosticLog {
   }) {
     final fields = <String>[
       'event=${event.code}',
+      if (trace != null) ...[
+        'trace=${trace.id}',
+        'openAttempt=${trace.currentAttempt}',
+        'elapsedMs=${trace.clock.elapsedMilliseconds}',
+      ],
+      if (position != null) 'positionMs=${position.inMilliseconds}',
       if (exitReason != null) 'exitReason=${exitReason.code}',
       if (orientationPolicy != null)
         'orientationPolicy=${orientationPolicy.code}',

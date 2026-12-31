@@ -3,6 +3,7 @@ import 'subtitle_problem.dart';
 import 'subtitle_preference_binding.dart';
 import '../core/strm_diagnostics.dart';
 import 'source_input_failure.dart';
+import 'strm_direct_play_policy.dart';
 import 'dart:async';
 import 'dart:io';
 import 'subtitle_presentation.dart';
@@ -420,6 +421,91 @@ class PlaybackController extends ChangeNotifier {
 
   final _nativeFailureEvidence = NativeFailureEvidence();
   NativeStartupStep _nativeStartupStep = NativeStartupStep.idle;
+  String _lastAction = 'start';
+  int _lastActionMs = 0;
+  int? _lastSeekLogMs;
+
+  // Keep these events on the same trace as the input and cache. Only fixed
+  // labels, enums and counters belong here, never native text or media URLs.
+  void _playerDiagnostic(String event, {bool warning = false}) {
+    final current = trace;
+    if (current == null) return;
+    final line =
+        '$event trace=${current.id} '
+        'openAttempt=${current.currentAttempt} elapsedMs=${current.clock.elapsedMilliseconds}';
+    if (warning) {
+      current.log.warning('player', line);
+    } else {
+      current.log.info('player', line);
+    }
+  }
+
+  void _noteAction(String action, {SeekSource? seek, Duration? target}) {
+    final now = trace?.clock.elapsedMilliseconds ?? 0;
+    _lastAction = seek == null ? action : 'seek_${seek.name}';
+    _lastActionMs = now;
+    if (seek != null) {
+      // A drag can emit many intermediate seeks. Always keep the last action
+      // for a failure snapshot, but don't log every movement.
+      if (_lastSeekLogMs != null && now - _lastSeekLogMs! < 1000) return;
+      _lastSeekLogMs = now;
+    }
+    _playerDiagnostic(
+      'event=playback_action action=$_lastAction '
+      'phase=${_state.phase.name} completed=${_state.isCompleted} '
+      'positionMs=${_state.position.inMilliseconds}'
+      '${target == null ? '' : ' targetMs=${target.inMilliseconds}'}',
+    );
+  }
+
+  void _recordPlaybackFailure(
+    String origin, {
+    Object? error,
+    NativeStartupStep? failedStep,
+    String? reason,
+  }) {
+    if (_state.phase == PlaybackPhase.failed) return;
+    final step = failedStep ?? _nativeStartupStep;
+    final source = error is SourceInputException ? error : null;
+    final kind =
+        reason ??
+        switch (error) {
+          SourceInputException e => e.reason,
+          TimeoutException() ||
+          _PlaybackOperationTimedOut() ||
+          PlaybackNativeOperationTimedOut() => 'timeout',
+          PlaybackResolveException e => e.failure.name,
+          _ => _engineDiagnosticFingerprint(error.toString()),
+        };
+    final stage =
+        source?.safeStage ??
+        switch (step) {
+          NativeStartupStep.resolving ||
+          NativeStartupStep.binding => 'metadata',
+          NativeStartupStep.ready
+              when kind != 'open_failed' && kind != 'http-open' =>
+            'native_read',
+          _ => 'native_open',
+        };
+    final now = trace?.clock.elapsedMilliseconds ?? 0;
+    final plan = _state.plan;
+    _playerDiagnostic(
+      'event=playback_failure_snapshot outcome=failed origin=$origin '
+      'reason=$kind stage=$stage step=${step.name} phase=${_state.phase.name} '
+      'generation=$_generation inputEpoch=$_subtitleInputEpoch '
+      'method=${plan?.method.serverValue ?? 'unavailable'} '
+      'controlledInput=${plan?.usesControlledInput ?? false} '
+      'positionMs=${_state.position.inMilliseconds} durationMs=${_state.duration.inMilliseconds} '
+      'bufferMs=${_state.buffer.inMilliseconds} buffering=${_state.isBuffering} '
+      'completed=${_state.isCompleted} playing=${_state.isPlaying} '
+      'lifecycleSuspended=$_lifecycleSuspended lastAction=$_lastAction '
+      'actionAgeMs=${now - _lastActionMs} '
+      'http=${source?.safeHttp ?? 'unavailable'}'
+      '${error is _PlaybackOperationTimedOut ? ' operation=${error.kind.code}' : ''}'
+      '${error is PlaybackNativeOperationTimedOut ? ' operation=${error.kind.name}' : ''}',
+      warning: true,
+    );
+  }
 
   void _recordNativeFailure(String message, {required bool fromLog}) {
     final event = _nativeFailureEvidence.record(
@@ -432,7 +518,7 @@ class PlaybackController extends ChangeNotifier {
       lifecycleSuspended: _lifecycleSuspended,
     );
     if (event != null) {
-      DiagnosticLog.instance.warning('player', event);
+      _playerDiagnostic(event, warning: true);
     }
   }
 
@@ -674,8 +760,7 @@ class PlaybackController extends ChangeNotifier {
           'recoveryExecuted': continueReporting,
         });
         _nativeStartupStep = NativeStartupStep.ready;
-        DiagnosticLog.instance.info(
-          'player',
+        _playerDiagnostic(
           'event=playback_ready method=${plan.method.serverValue}',
         );
         return;
@@ -683,6 +768,7 @@ class PlaybackController extends ChangeNotifier {
         if (plan != null) await _stopReporterSafely();
         return;
       } catch (error) {
+        final failedStep = _nativeStartupStep;
         if (_isCurrent(token)) {
           _recordNativeFailure(error.toString(), fromLog: false);
           _nativeStartupStep = NativeStartupStep.cleanup;
@@ -829,11 +915,16 @@ class PlaybackController extends ChangeNotifier {
           continue;
         }
 
-        DiagnosticLog.instance.warning(
-          'player',
+        _playerDiagnostic(
           'event=playback_start_failed errorType=${error.runtimeType}',
+          warning: true,
         );
         if (_isCurrent(token)) {
+          _recordPlaybackFailure(
+            'startup',
+            error: error,
+            failedStep: failedStep,
+          );
           final friendly = friendlyPlaybackError(error);
           _setState(
             _state.copyWith(
@@ -1164,6 +1255,7 @@ class PlaybackController extends ChangeNotifier {
 
   Future<void> play() async {
     if (_retiring || _shuttingDown || _disposed || _lifecycleSuspended) return;
+    _noteAction(_state.isCompleted ? 'replay' : 'play');
     _desiredPlaying = true;
     final revision = ++_playbackIntentRevision;
     final token = _generation;
@@ -1185,6 +1277,7 @@ class PlaybackController extends ChangeNotifier {
 
   Future<void> pause() async {
     if (_retiring || _shuttingDown || _disposed) return;
+    _noteAction('pause');
     _desiredPlaying = false;
     final revision = ++_playbackIntentRevision;
     final token = _generation;
@@ -1517,6 +1610,7 @@ class PlaybackController extends ChangeNotifier {
     required SeekSource source,
     required Completer<void> bookkeeping,
   }) async {
+    _noteAction('seek', seek: source, target: position);
     _diagnostics.seekRequested();
     _cacheEvidence.recordSeekRequested();
     late final SeekResult result;
@@ -1567,6 +1661,7 @@ class PlaybackController extends ChangeNotifier {
     required SeekSource source,
     required Completer<void> bookkeeping,
   }) async {
+    _noteAction('seek', seek: source, target: _state.displayPosition + offset);
     _diagnostics.seekRequested();
     _cacheEvidence.recordSeekRequested();
     late final SeekResult result;
@@ -1811,8 +1906,7 @@ class PlaybackController extends ChangeNotifier {
         }
         if (replayCompleted) {
           if (!_isCurrent(requestedGeneration) || !_state.isCompleted) return;
-          DiagnosticLog.instance.info(
-            'player',
+          _playerDiagnostic(
             'event=playback_replay outcome=started generation=$_generation',
           );
         }
@@ -1923,8 +2017,7 @@ class PlaybackController extends ChangeNotifier {
             preparedPlan: candidate,
           );
           if (replayCompleted && lease.isCurrent) {
-            DiagnosticLog.instance.info(
-              'player',
+            _playerDiagnostic(
               'event=playback_replay outcome=${_state.phase.name} generation=$_generation',
             );
           }
@@ -1989,7 +2082,7 @@ class PlaybackController extends ChangeNotifier {
       );
     }
 
-    DiagnosticLog.instance.info('player', 'event=playback_closing');
+    _playerDiagnostic('event=playback_closing');
     await _stopEngine(timeout: nativeBudget.remaining);
     await _stopReporterSafely();
     final disposalConfirmed = await _disposeEngine(
@@ -2167,6 +2260,7 @@ class PlaybackController extends ChangeNotifier {
     failure.record(recoverable: scheduled, recoveryExecuted: false);
     if (scheduled) return;
     if (_state.phase == PlaybackPhase.ready) {
+      _recordPlaybackFailure('source', error: failure.error);
       _setState(
         _state.copyWith(
           phase: PlaybackPhase.failed,
@@ -2281,6 +2375,7 @@ class PlaybackController extends ChangeNotifier {
         _setRuntimeRecoveryFailed(fingerprint);
         return;
       }
+      _recordPlaybackFailure('engine', error: error);
       _setState(
         _state.copyWith(
           phase: PlaybackPhase.failed,
@@ -2317,6 +2412,12 @@ class PlaybackController extends ChangeNotifier {
     }
     final fingerprint = _engineDiagnosticFingerprint(log);
     if (_shouldWriteEngineFingerprint(fingerprint)) {
+      if (fingerprint == 'playlist_restart') {
+        _playerDiagnostic(
+          'event=playback_playlist_restart completed=${_state.isCompleted} lastAction=$_lastAction',
+          warning: true,
+        );
+      }
       DiagnosticLog.instance.warning(
         'libmpv',
         'event=libmpv_log fingerprint=$fingerprint message=$log',
@@ -2555,6 +2656,7 @@ class PlaybackController extends ChangeNotifier {
           recoveryPolicy.recoveryAttemptTimeout,
           onTimeout: () {
             if (!lease.isCurrent || _disposed || _shuttingDown) return;
+            _recordPlaybackFailure('cache', reason: 'cache_reopen_timeout');
             _invalidateCurrentControllerOperation();
             _setState(
               _state.copyWith(
@@ -3055,6 +3157,7 @@ class PlaybackController extends ChangeNotifier {
 
   void _setRuntimeRecoveryFailed(PlaybackRecoveryFingerprint? fingerprint) {
     if (_disposed || _shuttingDown) return;
+    _recordPlaybackFailure('recovery', reason: 'recovery_failed');
     _setState(
       _state.copyWith(
         phase: PlaybackPhase.failed,
@@ -3165,9 +3268,17 @@ class PlaybackController extends ChangeNotifier {
     return 'other';
   }
 
-  static String _engineDiagnosticFingerprint(String value) =>
-      _approvedRecoveryFingerprint(value)?.code ??
-      _engineLogFingerprint(value.toLowerCase());
+  static String _engineDiagnosticFingerprint(String value) {
+    final fingerprint =
+        _approvedRecoveryFingerprint(value)?.code ??
+        _engineLogFingerprint(value.toLowerCase());
+    if (fingerprint != 'other') return fingerprint;
+    if (value.contains('playlist-pos') &&
+        value.contains('currently restarts')) {
+      return 'playlist_restart';
+    }
+    return NativeFailureEvidence.classify(value);
+  }
 
   bool _isCurrentEngine(int token, PlaybackEngine boundEngine) =>
       _isCurrent(token) && identical(engine, boundEngine);

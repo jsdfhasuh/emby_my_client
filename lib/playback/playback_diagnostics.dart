@@ -440,12 +440,26 @@ class PlaybackDiagnostics {
       'log-overflow',
       'dns-resolution',
       'http-open',
+      'open_failed',
+      'file_missing',
+      'permission_denied',
+      'invalid_media',
+      'decoder_missing',
+      'decoder_failed',
+      'audio_output_failed',
+      'video_output_failed',
+      'out_of_memory',
+      'io_error',
       'other',
     };
+    final opening =
+        duringOpen ||
+        fingerprint == 'open_failed' ||
+        fingerprint == 'http-open';
     _emit(PlaybackDiagnosticEvent.engineError, [
       'fingerprint=${allowed.contains(fingerprint) ? fingerprint : 'other'}',
       'generation=${generation.clamp(0, 999999)}',
-      'stage=${duringOpen ? 'native_open' : 'native_read'}',
+      'stage=${opening ? 'native_open' : 'native_read'}',
       'outcome=failed',
     ], level: PlaybackDiagnosticLevel.warning);
   }

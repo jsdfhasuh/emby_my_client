@@ -1,8 +1,11 @@
-import 'package:emby_my_client/core/strm_diagnostics.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:emby_my_client/core/diagnostic_log.dart';
+import 'package:emby_my_client/core/export_credential_redactor.dart';
 import 'package:emby_my_client/core/server_scope.dart';
+import 'package:emby_my_client/core/strm_diagnostics.dart';
 import 'package:emby_my_client/playback/playback_resource_request.dart';
 import 'package:emby_my_client/playback/source_http_input.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +32,96 @@ PlaybackResourceRequest fixtureRequest(
 );
 
 void main() {
+  test(
+    'parallel ranges sample repeated details and preserve wire auth',
+    () async {
+      final server = await ProgressiveOrigin.start();
+      addTearDown(server.close);
+      final lines = <String>[];
+      final log = DiagnosticLog.forTesting()..setTestSink(lines.add);
+      const authorization = 'MediaBrowser Client="App", Token="sample-secret"';
+      final request = PlaybackResourceRequest.progressive(
+        rawUrl: '${server.origin}/Videos/item/stream.avi?MediaSourceId=source',
+        headers: const {
+          'X-Emby-Authorization': authorization,
+          'X-Emby-Token': 'sample-secret',
+        },
+        identity: fixtureRequest('${server.origin}/video.avi').identity,
+        embyServer: Uri.parse(server.origin),
+        trace: StrmTrace(log: log),
+      );
+      const block = 32768;
+      final input = SourceHttpInput(
+        request,
+        embyServer: request.embyServer,
+        rangeBytes: block,
+      );
+      addTearDown(input.close);
+      await input.prepare();
+      for (var offset = 262144; offset < input.size; offset += block) {
+        await input.read(offset, block);
+      }
+
+      expect(server.requests.length, greaterThan(8));
+      expect(input.ranges, server.requests.length);
+      for (final wire in server.requests) {
+        expect(wire.headers['x-emby-authorization'], authorization);
+        expect(wire.headers['x-emby-token'], 'sample-secret');
+      }
+      final details = lines.where(
+        (line) => line.contains('event=strm_detail '),
+      );
+      int count(String stage) =>
+          details.where((line) => line.contains('stage=$stage ')).length;
+      expect(count('dns'), 2);
+      expect(count('connect_attempt'), 1);
+      expect(count('request_headers'), 2); // If-Range appears after the prefix.
+      expect(count('response_headers'), 1);
+      for (final line in details) {
+        expect(line, isNot(contains('sample-secret')));
+        expect(line, isNot(contains('MediaBrowser')));
+        final json = line.split(' details=').last;
+        expect(jsonDecode(json), isA<Map>());
+        expect(jsonDecode(ExportCredentialRedactor.redact(json)), isA<Map>());
+      }
+    },
+  );
+
+  test(
+    'failed range keeps the exact sampled-out response and connection',
+    () async {
+      final server = await ProgressiveOrigin.start();
+      addTearDown(server.close);
+      final lines = <String>[];
+      final log = DiagnosticLog.forTesting()..setTestSink(lines.add);
+      final request = fixtureRequest(
+        '${server.origin}/video.avi',
+        trace: StrmTrace(log: log),
+      );
+      final input = SourceHttpInput(request, embyServer: request.embyServer);
+      addTearDown(input.close);
+      await input.prepare();
+      lines.clear();
+      final incorrect = 'bytes 300001-300100/${server.bytes.length}';
+      server.intercept = (_) async => (
+        status: 206,
+        headers: {'Content-Range': incorrect, 'ETag': '"fixture-v1"'},
+        body: server.bytes.sublist(300001, 300101),
+      );
+      await expectLater(
+        input.read(300000, 100),
+        throwsA(isA<SourceInputException>()),
+      );
+      final failed = lines
+          .where((line) => line.contains('request=2 '))
+          .join('\n');
+      expect(failed, contains('stage=connect_attempt'));
+      expect(failed, contains('stage=response_headers'));
+      expect(failed, contains(incorrect));
+      expect(failed, contains('reason=source_changed'));
+    },
+  );
+
   for (final status in [401, 403, 404, 429, 500, 503]) {
     test(
       'HTTP $status preserves its status and revokes native retry',

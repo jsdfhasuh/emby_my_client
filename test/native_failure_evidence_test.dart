@@ -15,6 +15,24 @@ import 'package:media_kit/media_kit.dart';
 import 'support/harness_lifecycle_trace.dart';
 
 void main() {
+  test('open failures keep their safe kind after playback was ready', () {
+    const message = 'Failed to open embyinput://87654321?token=PRIVATE';
+    final line = NativeFailureEvidence().record(
+      message: message,
+      fromLog: false,
+      generation: 1,
+      inputEpoch: 1,
+      phase: PlaybackPhase.ready,
+      step: NativeStartupStep.ready,
+      lifecycleSuspended: false,
+    )!;
+    expect(NativeFailureEvidence.classify(message), 'open_failed');
+    expect(NativeFailureEvidence.classify('PRIVATE'), 'other');
+    expect(line, contains('kind=open_failed phase=ready'));
+    expect(line, isNot(contains('87654321')));
+    expect(line, isNot(contains('PRIVATE')));
+  });
+
   test('unsettled probe kind survives the closed artifact schema', () {
     final line = NativeFailureEvidence().record(
       message: const PlaybackCacheProbeUnsettled().toString(),

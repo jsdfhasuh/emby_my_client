@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'diagnostic_log.dart';
+import 'diagnostic_log_retention.dart';
 import 'playback_diagnostic_snapshot.dart';
 import 'export_credential_redactor.dart';
 import 'token_redactor.dart';
@@ -171,26 +172,22 @@ class FullDiagnosticExportService {
 
     final lines = _completeLines(redactedLog);
     final timestamp = (generatedAtUtc ?? DateTime.now()).toUtc();
-    var firstLine = 0;
     final marker = '${selection.exportMarker}\n';
-    var bodyBytes = _bodyByteLength(lines) + utf8.encode(marker).length;
     final headerBytes = _headerByteLength(
       metadata: metadata,
       generatedAtUtc: timestamp,
     );
-    while (headerBytes + bodyBytes > _maxFullDiagnosticBytes &&
-        firstLine < lines.length) {
-      bodyBytes -= utf8.encode(lines[firstLine]).length + 1;
-      firstLine++;
-    }
-    if (headerBytes + bodyBytes > _maxFullDiagnosticBytes) {
+    final available =
+        _maxFullDiagnosticBytes - headerBytes - utf8.encode(marker).length;
+    if (available < 0) {
       throw const FullDiagnosticExportException(
         FullDiagnosticExportException.unsafe,
       );
     }
 
-    final selected = lines.sublist(firstLine);
-    final truncated = selection.sourceTruncated || firstLine > 0;
+    final selected = DiagnosticLogRetention.select(lines, available);
+    final truncated =
+        selection.sourceTruncated || selected.length < lines.length;
     final body = '$marker${_encodeBody(selected)}';
     final content = _encodeReport(
       metadata: metadata,
@@ -254,11 +251,6 @@ class FullDiagnosticExportService {
 
   static String _encodeBody(List<String> lines) =>
       lines.isEmpty ? '' : '${lines.join('\n')}\n';
-
-  static int _bodyByteLength(List<String> lines) => lines.fold<int>(
-    lines.length,
-    (total, line) => total + utf8.encode(line).length,
-  );
 
   static int _headerByteLength({
     required SafeDiagnosticMetadata metadata,

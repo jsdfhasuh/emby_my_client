@@ -46,10 +46,22 @@ typedef struct Input {
   Context *ctx;
   struct Input *next;
   int64_t id, size, offset, sequence, requested, result;
-  int opened, cancelled, retired, pending, dispatched;
+  int opened, closed, cancelled, retired, pending, dispatched;
   char *data;
 } Input;
-struct Context { Mutex mutex; Cond changed; Input *inputs; };
+// Only numeric evidence crosses the callback boundary. Keep the first pending
+// rejection and count identical repeats without allocating or calling Dart.
+enum OpenRejection {
+  BAD_URI = 1, MISSING_INPUT, RETIRED_INPUT, CLOSED_INPUT, CANCELLED_INPUT, ALREADY_OPEN
+};
+enum { STRM_OPEN_ERROR = -13 };
+struct Context {
+  Mutex mutex;
+  Cond changed;
+  Input *inputs;
+  int64_t rejected_id;
+  int rejection, rejected_count;
+};
 
 static Input *find(Context *c, int64_t id) {
   for (Input *i = c->inputs; i; i = i->next) if (i->id == id) return i;
@@ -82,14 +94,32 @@ static void cancel_cb(void *cookie) {
   wake(&i->ctx->changed); unlock(&i->ctx->mutex);
 }
 static void close_cb(void *cookie) {
-  Input *i = cookie; lock(&i->ctx->mutex); i->cancelled = 1; i->opened = 0;
+  Input *i = cookie; lock(&i->ctx->mutex); i->cancelled = 1; i->opened = 0; i->closed = 1;
   wake(&i->ctx->changed); unlock(&i->ctx->mutex);
 }
 static int open_cb(void *opaque, char *uri, StreamInfo *info) {
   Context *c = opaque; int64_t id = 0; char tail = 0;
-  if (sscanf(uri, "embyinput://%" SCNd64 "%c", &id, &tail) != 1) return -13;
-  lock(&c->mutex); Input *i = find(c, id);
-  if (!i || i->opened || i->cancelled || i->retired) { unlock(&c->mutex); return -13; }
+  int valid = sscanf(uri, "embyinput://%" SCNd64 "%c", &id, &tail) == 1;
+  lock(&c->mutex); Input *i = valid ? find(c, id) : NULL;
+  int reason = 0;
+  if (!valid) reason = BAD_URI;
+  else if (!i) reason = MISSING_INPUT;
+  else if (i->retired) reason = RETIRED_INPUT;
+  else if (i->closed) reason = CLOSED_INPUT;
+  else if (i->cancelled) reason = CANCELLED_INPUT;
+  else if (i->opened) reason = ALREADY_OPEN;
+  if (reason) {
+    // Unknown or malformed URIs must never be attributed to a current input.
+    int64_t matched_id = i ? i->id : 0;
+    if (!c->rejection) {
+      c->rejected_id = matched_id;
+      c->rejection = reason;
+      c->rejected_count = 1;
+    } else if (c->rejected_id == matched_id && c->rejection == reason && c->rejected_count < 999999) {
+      c->rejected_count++;
+    }
+    unlock(&c->mutex); return STRM_OPEN_ERROR;
+  }
   i->opened = 1;
   *info = (StreamInfo){i, read_cb, seek_cb, size_cb, close_cb, cancel_cb};
   unlock(&c->mutex); return 0;
@@ -116,7 +146,8 @@ API int strm_add(Context *c, int64_t id, int64_t size) {
   if (find(c, id)) { unlock(&c->mutex); free(i); return 0; }
   i->next = c->inputs; c->inputs = i; unlock(&c->mutex); return 1;
 }
-// Nonblocking poll. Each event has (id, sequence, offset, count).
+// 1 = read (id, sequence, offset, count), 2 = open rejection
+// (matched id or 0, reason, callback result, occurrences), 0 = idle.
 API int strm_poll(Context *c, int64_t *event) {
   lock(&c->mutex);
   Input **link = &c->inputs;
@@ -129,6 +160,12 @@ API int strm_poll(Context *c, int64_t *event) {
       unlock(&c->mutex); return 1;
     }
     link = &i->next;
+  }
+  if (c->rejection) {
+    event[0] = c->rejected_id; event[1] = c->rejection;
+    event[2] = STRM_OPEN_ERROR; event[3] = c->rejected_count;
+    c->rejection = 0;
+    unlock(&c->mutex); return 2;
   }
   unlock(&c->mutex); return 0;
 }

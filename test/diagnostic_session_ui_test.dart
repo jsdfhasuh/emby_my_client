@@ -16,8 +16,101 @@ const first =
     'event=playback_subtitle_content_detected trace=$a streamIndex=3 generation=1 format=ass\n'
     'event=playback_subtitle_applied trace=$a streamIndex=3 generation=1\n';
 const second = 'event=strm_entry trace=$b entry=fullscreen outcome=started\n';
+const failure =
+    'event=playback_failure_snapshot outcome=failed origin=source '
+    'reason=source_server_error stage=range_response positionMs=65000 '
+    'http=503 trace=$a openAttempt=1 elapsedMs=123\n'
+    'event=strm_native trace=$a stage=native_read outcome=cancelled\n'
+    'event=strm_summary trace=$a scope=playback outcome=closed\n';
 
 void main() {
+  test('open rejection only explains the same active playback attempt', () {
+    const terminal =
+        '2026-12-31T14:47:04.144486 [WARN] [player] '
+        'event=playback_failure_snapshot outcome=failed origin=engine '
+        'reason=open_failed lastAction=replay stage=native_open trace=$a openAttempt=2\n';
+    const rejected =
+        'event=playback_native_open_rejected trace=$a reason=closed '
+        'code=-13 stale=false openAttempt=2\n';
+    PlaybackDiagnosticSummary summary(String lines) =>
+        PlaybackDiagnosticSnapshot.capture(
+          lines,
+          scope: DiagnosticLogScope.latestFailure,
+        ).summary;
+    for (final lines in ['$rejected$terminal', '$terminal$rejected']) {
+      final result = summary(lines);
+      expect(result.failureReason, 'input_closed');
+      expect(result.failureAction, '重播');
+      expect(result.failureTime, '14:47:04');
+    }
+    for (final unrelated in [
+      rejected.replaceFirst('openAttempt=2', 'openAttempt=1'),
+      rejected.replaceFirst('stale=false', 'stale=true'),
+      rejected.replaceFirst('trace=$a', 'trace=$b'),
+    ]) {
+      expect(summary('$terminal$unrelated').failureReason, 'open_failed');
+    }
+  });
+
+  testWidgets('latest failure stays separate from the current playback', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DiagnosticLogScreen(
+          capabilities: PlatformCapabilities.android,
+          readLog: () async =>
+              '$first$failure$second'
+              'event=playback_engine_error trace=$b outcome=failed\n'
+              'event=strm_recovery trace=$b outcome=succeeded\n',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('播放标识：$b'), findsOneWidget);
+    await tester.tap(find.text('最近失败'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放标识：$a'), findsOneWidget);
+    expect(find.text('服务器响应错误 · HTTP 503 · 1:05'), findsOneWidget);
+    expect(find.text('播放阶段：读取媒体范围'), findsOneWidget);
+    expect(_preview(tester), isNot(contains(b)));
+    expect(find.byTooltip('导出最近失败诊断'), findsOneWidget);
+    await tester.tap(find.text('本次播放'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放标识：$b'), findsOneWidget);
+    expect(_preview(tester), isNot(contains(a)));
+  });
+
+  test(
+    'failure export selects a real terminal event and keeps its scope',
+    () async {
+      const noisy =
+          '${second}event=libmpv_log message=event=playback_failure_snapshot outcome=failed trace=$b\n'
+          'event=playback_failure_snapshot trace=$b outcome=failed stale=true\n'
+          'event=playback_native_failure trace=$b kind=open_failed\n';
+      expect(
+        PlaybackDiagnosticSnapshot.capture(
+          noisy,
+          scope: DiagnosticLogScope.latestFailure,
+        ).content,
+        isEmpty,
+      );
+      final report =
+          await FullDiagnosticExportService(
+            readLog: () async => '$first$failure$noisy',
+            appVersion: '1.0.247',
+            buildNumber: '247',
+          ).buildReport(
+            scope: DiagnosticLogScope.latestFailure,
+            playbackTraceId: b,
+          );
+      expect(report.playbackTraceId, a);
+      expect(report.content, contains('scope=latestFailure trace=$a'));
+      expect(report.content, isNot(contains('trace=$b')));
+      FullDiagnosticExportService.validateSnapshot(report.content);
+    },
+  );
+
   testWidgets(
     'small screen large-text diagnostics keep scope controls usable',
     (tester) async {

@@ -13,6 +13,7 @@ import 'package:volume_controller/volume_controller.dart';
 
 import '../core/diagnostic_log.dart';
 import '../core/player_diagnostics.dart';
+import '../core/strm_diagnostics.dart';
 import '../data/emby_api.dart';
 import '../downloads/download_models.dart';
 import '../downloads/download_service.dart';
@@ -545,7 +546,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  Future<void> _startCurrentItem() async {
+  Future<void> _startCurrentItem({
+    StrmTrace? previous,
+    String cause = 'initial',
+  }) async {
     if (_queue case final FolderPlaybackQueue folder) {
       folder.recordOpened(_logicalItem);
     }
@@ -601,6 +605,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     controller.addListener(_syncPlaybackState);
     _playbackController = controller;
+    _recordTransition(controller.trace, cause, 'opening', previous: previous);
     _hydrateTrickplayDetails(item: _currentItem, session: _itemSession);
     final subtitleSelection = _sessionSubtitleSelection;
     await PlaybackSessionBootstrap.configureAndStart(
@@ -1520,6 +1525,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _logPlayerEvent(
     PlayerDiagnosticEvent event, {
+    StrmTrace? trace,
     PlayerExitReason? exitReason,
     PlayerOrientationPolicy? orientationPolicy,
     double? logicalWidth,
@@ -1530,6 +1536,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       DiagnosticLog.instance.playerEvent(
         event: event,
+        trace: trace ?? _playbackController?.trace,
+        position: _playbackController == null ? null : _position,
         exitReason: exitReason,
         orientationPolicy: orientationPolicy,
         logicalWidth: logicalWidth,
@@ -2186,6 +2194,27 @@ class _PlayerScreenState extends State<PlayerScreen>
       !_autoNextCancelled &&
       !_seekedToEnd;
 
+  // Connect consecutive items through random playback traces only. Neither
+  // the queue title nor the item, account or server session ID is needed.
+  void _recordTransition(
+    StrmTrace? trace,
+    String cause,
+    String outcome, {
+    StrmTrace? previous,
+  }) {
+    if (trace == null) return;
+    final event =
+        'event=playback_transition trace=${trace.id} cause=$cause '
+        'outcome=$outcome elapsedMs=${trace.clock.elapsedMilliseconds} '
+        'completed=$_completed positionMs=${_position.inMilliseconds}'
+        '${previous == null ? '' : ' previousTrace=${previous.id}'}';
+    if (outcome == 'failed') {
+      trace.log.warning('player', event);
+    } else {
+      trace.log.info('player', event);
+    }
+  }
+
   Future<void> _playNext({bool automatic = false}) async {
     if (_switchingItem ||
         _resolvingOuterQueue ||
@@ -2203,6 +2232,11 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _advanceOuterQueue({required bool automatic}) async {
     final active = _itemSession.id;
+    final trace = _playbackController?.trace;
+    final cause = automatic
+        ? (_completed ? 'completed' : 'countdown')
+        : 'manual_next';
+    _recordTransition(trace, cause, 'requested');
     EmbyItem? next;
     try {
       next = await _queue.next(_logicalItem);
@@ -2213,6 +2247,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         next = await _queue.next(next);
       }
     } catch (error) {
+      _recordTransition(trace, cause, 'failed');
       DiagnosticLog.instance.warning(
         'player',
         'event=playback_queue_load_failed errorType=${error.runtimeType}',
@@ -2232,6 +2267,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     if (next == null) {
+      _recordTransition(trace, cause, 'queue_end');
       _cancelAutoNext();
       if (automatic) await _closePlayer(PlayerExitReason.completed);
       return;
@@ -2258,7 +2294,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         true => PlayerDiagnosticEvent.continueWatchingAccepted,
         false => PlayerDiagnosticEvent.continueWatchingPaused,
         null => PlayerDiagnosticEvent.continueWatchingDismissed,
-      });
+      }, trace: trace);
       if (!mounted ||
           _playerSessionCoordinator.isShutdown ||
           active != _itemSession.id ||
@@ -2271,7 +2307,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         return;
       }
     }
-    await _openOuterItem(next, automatic: automatic);
+    await _openOuterItem(next, automatic: automatic, cause: cause);
   }
 
   Future<void> _playPrevious() async {
@@ -2284,13 +2320,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (previous == null) return;
     _resolvingOuterQueue = true;
     try {
-      await _openOuterItem(previous);
+      await _openOuterItem(previous, cause: 'manual_previous');
     } finally {
       _resolvingOuterQueue = false;
     }
   }
 
-  Future<void> _openOuterItem(EmbyItem item, {bool automatic = false}) async {
+  Future<void> _openOuterItem(
+    EmbyItem item, {
+    bool automatic = false,
+    String cause = 'selection',
+  }) async {
     final active = _itemSession.id;
     final found = await widget.api.findMultipartMedia(item);
     if (found.root.id == _logicalItem.id) return;
@@ -2337,6 +2377,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (automatic && !_allowAutomaticAdvance) return;
     await _switchToItem(
       choice?.selection.current ?? found.root,
+      cause: cause,
       choice: choice,
     );
   }
@@ -2345,7 +2386,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     final parts = _multipart;
     if (parts == null || index < 0 || index >= parts.queue.length) return;
     final choice = MultipartPlaybackChoice(parts.at(index));
-    await _switchToItem(choice.selection.current, choice: choice);
+    await _switchToItem(
+      choice.selection.current,
+      choice: choice,
+      cause: 'part',
+    );
   }
 
   Future<void> _showMultipartOptions() async {
@@ -2401,6 +2446,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (choice == null || !canPlay()) return;
     await _switchToItem(
       choice.selection.current,
+      cause: 'part_selection',
       choice: choice,
       allowSame: true,
     );
@@ -2413,6 +2459,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final version = sourceId ?? _plan?.mediaSourceId ?? _initialMediaSourceId;
     await _switchToItem(
       _currentItem,
+      cause: sourceId == null ? 'retry' : 'switch_source',
       choice: parts == null
           ? null
           : MultipartPlaybackChoice(parts, start: position, sourceId: version),
@@ -2426,6 +2473,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _switchToItem(
     EmbyItem item, {
+    required String cause,
     MultipartPlaybackChoice? choice,
     OfflineMediaItem? offlineItem,
     bool allowSame = false,
@@ -2439,6 +2487,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     _switchingItem = true;
+    final previous = _playbackController?.trace;
+    _recordTransition(previous, cause, 'switching');
     _closeQuickPanel();
     _nextCountdownTimer?.cancel();
     final logical = choice?.selection.media.root ?? item;
@@ -2516,7 +2566,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
       if (opened && mounted && !_playerSessionCoordinator.isShutdown) {
         unawaited(_applyOrientation());
-        await _startCurrentItem();
+        await _startCurrentItem(previous: previous, cause: cause);
       }
     } finally {
       _switchingItem = false;

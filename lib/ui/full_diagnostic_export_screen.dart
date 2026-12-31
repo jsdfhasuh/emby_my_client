@@ -100,11 +100,13 @@ class _FullDiagnosticExportScreenState
   late DiagnosticLogScope _scope =
       widget.initialSnapshot?.scope ?? widget.initialScope;
   late String? _playbackTraceId =
-      widget.playbackTraceId ?? widget.initialSnapshot?.playbackTraceId;
+      widget.playbackTraceId ??
+      (widget.initialSnapshot?.scope == DiagnosticLogScope.currentPlayback
+          ? widget.initialSnapshot?.playbackTraceId
+          : null);
   bool _selectionResolved = false;
 
-  String get _exportLabel =>
-      _scope == DiagnosticLogScope.all ? '导出完整调试日志' : '导出本次播放诊断';
+  String get _exportLabel => '导出${_scope.reportTitle}';
 
   @override
   void initState() {
@@ -142,8 +144,8 @@ class _FullDiagnosticExportScreenState
       if (!mounted) return;
       setState(() {
         _report = report;
-        _playbackTraceId ??= report.playbackTraceId;
         if (report.scope == DiagnosticLogScope.currentPlayback) {
+          _playbackTraceId ??= report.playbackTraceId;
           _selectionResolved = true;
         }
         _previewContent = preview;
@@ -278,13 +280,11 @@ class _FullDiagnosticExportScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_scope == DiagnosticLogScope.all ? '完整调试日志' : '本次播放诊断'),
+        title: Text(_scope.reportTitle),
         actions: [
           if (_capabilities.platformName == 'android')
             IconButton(
-              tooltip: _scope == DiagnosticLogScope.all
-                  ? '保存完整调试日志'
-                  : '保存本次播放诊断',
+              tooltip: '保存${_scope.reportTitle}',
               onPressed: !_loading && !_sharing && (_report?.lineCount ?? 0) > 0
                   ? () => _shareReport(save: true)
                   : null,
@@ -366,7 +366,7 @@ class _FullDiagnosticExportScreenState
             report.associationLabel,
             key: const ValueKey('export-association'),
           ),
-          if (report.scope == DiagnosticLogScope.currentPlayback)
+          if (report.scope != DiagnosticLogScope.all && report.lineCount > 0)
             PlaybackDiagnosticSummaryCard(summary: report.summary),
           const Text(
             '发送前请检查',
@@ -389,11 +389,12 @@ class _FullDiagnosticExportScreenState
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 22),
               child: Center(
-                child: Text(
-                  _scope == DiagnosticLogScope.all
-                      ? '暂无完整调试日志记录'
-                      : '暂无可关联的本次播放记录，可切换到全部日志。',
-                ),
+                child: Text(switch (_scope) {
+                  DiagnosticLogScope.latestFailure => '暂无已确认的播放失败记录。',
+                  DiagnosticLogScope.all => '暂无完整调试日志记录',
+                  DiagnosticLogScope.currentPlayback =>
+                    '暂无可关联的本次播放记录，可切换到全部日志。',
+                }),
               ),
             )
           else ...[
