@@ -455,6 +455,15 @@ enum PersonMediaFilter {
   final String apiValue;
 }
 
+enum FolderMediaKind {
+  all('Movie,Episode,Video,Photo'),
+  videos('Movie,Episode,Video'),
+  photos('Photo');
+
+  const FolderMediaKind(this.itemTypes);
+  final String itemTypes;
+}
+
 class EmbyItemPage {
   const EmbyItemPage({
     required this.items,

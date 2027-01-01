@@ -14,7 +14,8 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
     required this.onTap,
     this.onLongPress,
     this.confirmedPartCount,
-    this.folderStatus,
+    this.summary,
+    this.cover = const [],
   });
 
   final EmbyItem item;
@@ -22,7 +23,8 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final int? confirmedPartCount;
-  final LibraryWatchStatus? folderStatus;
+  final LibraryFolderSummary? summary;
+  final List<EmbyImageRequest> cover;
 
   IconData get icon => switch (item.type) {
     'Folder' || 'CollectionFolder' => Icons.folder_outlined,
@@ -51,9 +53,8 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final request = imageRequest;
-    final status = LibraryWatchStatus.isDirectory(item)
-        ? folderStatus ?? LibraryWatchStatus.forDirectory(item)
-        : LibraryWatchStatus.forItem(item);
+    final status = LibraryWatchStatus.forEntry(item, summary);
+    final secondary = summary?.secondary;
     final action = item.isFolder
         ? '打开目录'
         : item.isPhoto
@@ -61,7 +62,11 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
         : '查看媒体';
     return Semantics(
       button: true,
-      label: '$action：${item.name}${status == null ? '' : '，${status.label}'}',
+      label: [
+        '$action：${item.name}',
+        ?status?.label,
+        ?secondary?.label,
+      ].join('，'),
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -70,7 +75,9 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (request != null) ...[
+              if (cover.isNotEmpty)
+                LibraryFolderCover(images: cover)
+              else if (request != null) ...[
                 ColorFiltered(
                   key: const ValueKey('library-directory-image-underlay'),
                   colorFilter: const ColorFilter.mode(
@@ -101,6 +108,7 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
               ),
               LibraryWatchStatusOverlay(
                 status: status,
+                secondary: secondary,
                 isFavorite: item.userData.isFavorite,
               ),
               MediaCardMarkers(
@@ -113,11 +121,52 @@ class LibraryDirectoryEntryCard extends StatelessWidget {
                 subtitle: subtitle,
                 icon: icon,
                 hasTopBadge: status != null || item.userData.isFavorite,
+                hasSecondBadge: secondary != null,
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Use only the available photos. Three give one full-height tile and two halves.
+class LibraryFolderCover extends StatelessWidget {
+  const LibraryFolderCover({super.key, required this.images})
+    : assert(images.length > 0 && images.length <= 4);
+
+  final List<EmbyImageRequest> images;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tile(int index) => EmbyImage(
+      request: images[index],
+      icon: Icons.photo_outlined,
+      preserveDecodeAspectRatio: true,
+    );
+    Widget pair(int top, int bottom) => Column(
+      spacing: 1,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: tile(top)),
+        Expanded(child: tile(bottom)),
+      ],
+    );
+    if (images.length == 1) return tile(0);
+    return Row(
+      spacing: 1,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: images.length == 4 ? pair(0, 2) : tile(0)),
+        Expanded(
+          child: switch (images.length) {
+            2 => tile(1),
+            3 => pair(1, 2),
+            _ => pair(1, 3),
+          },
+        ),
+      ],
     );
   }
 }

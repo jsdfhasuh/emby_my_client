@@ -1084,7 +1084,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   bool _reportedTotalBelowLoaded = false;
   int _generation = 0;
   final _folderCounts = <String, Future<int?>>{};
-  final _folderStatuses = <String, Future<LibraryWatchStatus?>>{};
+  final _folderStatuses = <String, Future<LibraryFolderSummary>>{};
   final _countWorkers = List.filled(3, Future<void>.value());
   int _nextCountWorker = 0;
   int _paginationRevision = 0;
@@ -2132,7 +2132,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         !api.browseState.offline &&
         hidesCompletedFolders(state, photoOnly: photoOnly)) {
       await Future.wait(
-        page.items.where(LibraryWatchStatus.isDirectory).map((item) async {
+        page.items.where(LibraryWatchStatus.isFilterableDirectory).map((
+          item,
+        ) async {
           counts[item.id] = await _remainingFor(item);
         }),
       );
@@ -2523,7 +2525,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
             final updated = item.copyWith(userData: entry.value);
             // A push can omit both the count and the played flag. Recheck
             // membership using the same recursive probe as the initial load.
-            if (LibraryWatchStatus.isDirectory(item) &&
+            if (LibraryWatchStatus.isFilterableDirectory(item) &&
                 hidesCompletedFolders(state, photoOnly: _photoOnly) &&
                 LibraryWatchStatus.forDirectory(updated)?.remaining == null) {
               return true;
@@ -3238,7 +3240,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         );
         _syncViewDensity();
         if (mounted &&
-            LibraryWatchStatus.isDirectory(item) &&
+            item.isLibraryContainer &&
             !widget.api.browseState.offline) {
           await _refreshFolder(item);
         }
@@ -3387,49 +3389,74 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
   }
 
-  Future<LibraryWatchStatus?> _loadFolderStatus(
-    EmbyItem item, {
-    bool refresh = false,
-  }) async {
+  Future<LibraryFolderSummary> _loadFolderStatus(EmbyItem item) async {
     final generation = _generation;
-    final remaining = await _remainingFor(item);
-    if (refresh &&
-        mounted &&
-        generation == _generation &&
-        remaining != 0 &&
-        item.userData.playedPercentage > 0) {
-      final fresh = await _queueFolderProbe<EmbyUserData>(() async {
-        final data = await widget.api.getUserDataForItems([item.id]);
-        return data[item.id];
-      });
-      if (fresh != null) item = item.copyWith(userData: fresh);
+    var cover = const <EmbyItem>[];
+    Future<LibraryWatchStatus?> load(FolderMediaKind kind) async {
+      final sample = await _queueFolderProbe<EmbyItemPage>(
+        () => widget.api.getFolderMediaSample(item.id, kind: kind),
+      );
+      if (!mounted ||
+          generation != _generation ||
+          sample == null ||
+          sample.items.isEmpty) {
+        return null;
+      }
+      final photos = kind == FolderMediaKind.photos;
+      if (photos) {
+        cover = sample.items.where((entry) => entry.isPhoto).take(4).toList();
+      }
+      final total = sample.totalRecordCount;
+      if (total == null ||
+          total < sample.items.length ||
+          sample.items.any(
+            (entry) => photos ? !entry.isPhoto : !entry.isPlayable,
+          )) {
+        return null;
+      }
+      // Small albums and single videos often supply every played flag already.
+      int? remaining;
+      if (sample.items.length == total &&
+          sample.items.every((entry) => entry.userData.playedState != null)) {
+        remaining = sample.items
+            .where((entry) => !entry.userData.isPlayed)
+            .length;
+      } else {
+        final pending = await _queueFolderProbe<EmbyItemPage>(
+          () => widget.api.getFolderMediaSample(
+            item.id,
+            kind: kind,
+            unplayed: true,
+          ),
+        );
+        if (pending == null ||
+            pending.totalRecordCount == 0 && pending.rawItemCount > 0) {
+          return null;
+        }
+        remaining = pending.totalRecordCount;
+      }
+      return LibraryWatchStatus.forFolderMedia(kind, sample, remaining);
     }
-    final status = LibraryWatchStatus.forDirectory(item, remaining: remaining);
-    if (!mounted ||
-        generation != _generation ||
-        remaining == null ||
-        remaining == 0 ||
-        status?.progress != null) {
-      return status;
-    }
-    final sample = await _queueFolderProbe<EmbyItemPage>(
-      () => widget.api.getFolderMediaSample(item.id),
-    );
-    return LibraryWatchStatus.forDirectory(
-      item,
-      remaining: remaining,
-      sample: sample,
-    );
+
+    final (videos, photos) = await (
+      load(FolderMediaKind.videos),
+      load(FolderMediaKind.photos),
+    ).wait;
+    return LibraryFolderSummary(videos: videos, photos: photos, cover: cover);
   }
 
   Future<void> _refreshFolder(EmbyItem item) async {
+    setState(() {
+      _folderStatuses[item.id] = _loadFolderStatus(item);
+    });
+    if (!LibraryWatchStatus.isFilterableDirectory(item) ||
+        !hidesCompletedFolders(_state, photoOnly: _photoOnly)) {
+      return;
+    }
     final updated = _queueFolderProbe<int>(
       () => widget.api.getFolderUnplayedCount(item.id),
     );
-    setState(() {
-      _folderCounts[item.id] = updated;
-      _folderStatuses[item.id] = _loadFolderStatus(item, refresh: true);
-    });
+    _folderCounts[item.id] = updated;
     if (await updated != 0 ||
         !mounted ||
         !identical(_folderCounts[item.id], updated) ||
@@ -3449,9 +3476,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   Widget _buildDirectoryEntry(EmbyItem item, int? count) {
-    Widget entry(LibraryWatchStatus? status) {
+    Widget entry(LibraryFolderSummary? summary) {
+      final cover = [
+        for (final photo in summary?.cover ?? const <EmbyItem>[])
+          ?widget.api.imageRequest(photo, maxWidth: 320, maxHeight: 320),
+      ];
       if (_selectedGridDensity == LibraryViewDensity.details) {
-        return _buildDetailsRow(item, count, folderStatus: status);
+        return _buildDetailsRow(item, count, summary: summary, cover: cover);
       }
       return LibraryDirectoryEntryCard(
         key: ValueKey('library-group-${item.id}'),
@@ -3459,29 +3490,23 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         imageRequest: widget.api.imageRequest(item, maxWidth: 600),
         onTap: () => _open(item),
         confirmedPartCount: count,
-        folderStatus: status,
+        summary: summary,
+        cover: cover,
         onLongPress: item.isPlayable ? () => _showQuickActions(item) : null,
       );
     }
 
-    if (!LibraryWatchStatus.isDirectory(item) ||
-        widget.api.browseState.offline) {
+    if (!item.isLibraryContainer || widget.api.browseState.offline) {
       return entry(null);
     }
-    final embedded = LibraryWatchStatus.forDirectory(item);
-    if (!_folderCounts.containsKey(item.id) &&
-        embedded != null &&
-        embedded.remaining != null &&
-        (embedded.remaining == 0 || embedded.progress != null)) {
-      return entry(embedded);
-    }
-    return FutureBuilder<LibraryWatchStatus?>(
+    return FutureBuilder<LibraryFolderSummary>(
       key: ValueKey('folder-count-${item.id}'),
       future: _folderStatuses.putIfAbsent(
         item.id,
         () => _loadFolderStatus(item),
       ),
-      builder: (_, snapshot) => entry(snapshot.data),
+      builder: (_, snapshot) =>
+          entry(snapshot.data ?? const LibraryFolderSummary()),
     );
   }
 
@@ -3538,11 +3563,11 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   Widget _buildDetailsRow(
     EmbyItem item,
     int? count, {
-    LibraryWatchStatus? folderStatus,
+    LibraryFolderSummary? summary,
+    List<EmbyImageRequest> cover = const [],
   }) {
-    final status = LibraryWatchStatus.isDirectory(item)
-        ? folderStatus ?? LibraryWatchStatus.forDirectory(item)
-        : LibraryWatchStatus.forItem(item);
+    final status = LibraryWatchStatus.forEntry(item, summary);
+    final secondary = summary?.secondary;
     return InkWell(
       key: ValueKey('library-item-${item.id}'),
       onTap: () => _open(item),
@@ -3560,16 +3585,19 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    EmbyImage(
-                      request: widget.api.imageRequest(item),
-                      icon: item.isFolder
-                          ? Icons.folder_outlined
-                          : item.isPhoto
-                          ? Icons.photo_outlined
-                          : Icons.movie_outlined,
-                    ),
+                    if (cover.isNotEmpty)
+                      LibraryFolderCover(images: cover)
+                    else
+                      EmbyImage(
+                        request: widget.api.imageRequest(item),
+                        icon: item.isFolder
+                            ? Icons.folder_outlined
+                            : item.isPhoto
+                            ? Icons.photo_outlined
+                            : Icons.movie_outlined,
+                      ),
                     LibraryWatchStatusOverlay(
-                      status: status,
+                      status: secondary == null ? status : null,
                       isFavorite: item.userData.isFavorite,
                       showBadge: false,
                     ),
@@ -3589,7 +3617,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                     style: Theme.of(
                       context,
                     ).textTheme.titleSmall?.copyWith(height: 1.3),
-                    maxLines: 2,
+                    maxLines: secondary == null ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   Row(
@@ -3599,16 +3627,21 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                         Flexible(
                           child: LibraryWatchStatusBadge(status: status),
                         ),
-                      Expanded(
-                        child: Text(
-                          item.subtitle,
-                          style: Theme.of(
-                            context,
-                          ).textTheme.bodySmall?.copyWith(height: 1.3),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      if (secondary != null)
+                        Flexible(
+                          child: LibraryWatchStatusBadge(status: secondary),
+                        )
+                      else
+                        Expanded(
+                          child: Text(
+                            item.subtitle,
+                            style: Theme.of(
+                              context,
+                            ).textTheme.bodySmall?.copyWith(height: 1.3),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ],

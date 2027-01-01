@@ -10,6 +10,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'library_filter_test_helpers.dart';
 
 void main() {
+  testWidgets('photo albums split progress and refresh on return', (
+    tester,
+  ) async {
+    final album = _item('album', 'PhotoAlbum', played: true);
+    final api = _DirectoryApi({
+      _library.id: [album, _item('photos', 'Folder')],
+      album.id: [_item('photo', 'Photo')],
+    });
+    final photos = EmbyItemPage(
+      items: [_item('photo', 'Photo'), _item('viewed', 'Photo', played: true)],
+      totalRecordCount: 2,
+    );
+    api.photoSamples[album.id] = photos;
+    api.photoSamples['photos'] = photos;
+    api.folderSamples[album.id] = EmbyItemPage(
+      items: [_item('clip', 'Video', percentage: 25)],
+      totalRecordCount: 1,
+    );
+    await _pumpDirectory(tester, api);
+    expect(find.text('1 张未查看 · 50%'), findsNWidgets(2));
+    expect(find.text('1 个未看完 · 25%'), findsOneWidget);
+    expect(find.text('已看完'), findsNothing);
+    expect(api.countRequests, isEmpty);
+    await tester.tap(_card(album.id));
+    await tester.pumpAndSettle();
+    api.photoSamples[album.id] = EmbyItemPage(
+      items: [_item('photo', 'Photo', played: true)],
+      totalRecordCount: 1,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('图片已查看'), findsOneWidget);
+    expect(find.text('1 个未看完 · 25%'), findsOneWidget);
+    expect(find.text('1 张未查看 · 50%'), findsOneWidget);
+    await _dispose(tester, api);
+  });
+
   testWidgets(
     'directory filter choices apply to leaves and follow child routes',
     (tester) async {
@@ -115,7 +152,7 @@ void main() {
       ]);
       expect(_debug(tester).debugNextStartIndex, 63);
       expect(_count(tester), '目录筛选共 3 项（含目录）');
-      expect(find.text('2 项未看完 · 60%'), findsOneWidget);
+      expect(find.text('2 个未看完 · 60%'), findsOneWidget);
       expect(find.text('观看中 30%'), findsOneWidget);
       final bar = find.descendant(
         of: _card('pending'),
@@ -150,13 +187,13 @@ void main() {
           playedFilter: LibraryPlayedFilter.unplayed,
         ),
       );
-      expect(find.text('1 项未看完 · 20%'), findsOneWidget);
+      expect(find.text('1 个未看完 · 20%'), findsOneWidget);
       await tester.tap(_card(folder.id));
       await tester.pumpAndSettle();
       setProgress(65);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('1 项未看完 · 65%'), findsOneWidget);
+      expect(find.text('1 个未看完 · 65%'), findsOneWidget);
       await tester.tap(_card(folder.id));
       await tester.pumpAndSettle();
       api.folderCounts[folder.id] = 0;
@@ -172,7 +209,7 @@ void main() {
   );
 
   testWidgets(
-    'percentage-only folders stay accessible when the count fails and refresh on return',
+    'failed counts do not present a mixed percentage as video progress',
     (tester) async {
       final folder = _item('folder', 'Folder', percentage: 35);
       final api = _DirectoryApi({
@@ -187,14 +224,17 @@ void main() {
           playedFilter: LibraryPlayedFilter.unplayed,
         ),
       );
-      expect(find.text('观看中 35%'), findsOneWidget);
+      expect(find.text('观看中 35%'), findsNothing);
       expect(_debug(tester).debugLoadFailed, isFalse);
       await tester.tap(_card(folder.id));
       await tester.pumpAndSettle();
-      api.folderUserData[folder.id] = const EmbyUserData(playedPercentage: 57);
+      api.folderSamples[folder.id] = EmbyItemPage(
+        items: [_item('video', 'Video', percentage: 57)],
+        totalRecordCount: 1,
+      );
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('观看中 57%'), findsOneWidget);
+      expect(find.text('1 个未看完 · 57%'), findsOneWidget);
       expect(_count(tester), '目录筛选共 1 项（含目录）');
       await _dispose(tester, api);
     },
@@ -502,15 +542,7 @@ class _DirectoryApi extends EmbyApi {
   final folderSamples = <String, EmbyItemPage>{};
   final countRequests = <String>[];
   final failedCountIds = <String>{};
-  final folderUserData = <String, EmbyUserData>{};
-
-  @override
-  Future<Map<String, EmbyUserData>> getUserDataForItems(
-    Iterable<String> itemIds,
-  ) async => {
-    for (final id in itemIds)
-      if (folderUserData.containsKey(id)) id: folderUserData[id]!,
-  };
+  final photoSamples = <String, EmbyItemPage>{};
 
   @override
   Future<int?> getFolderUnplayedCount(String folderId) async {
@@ -522,8 +554,20 @@ class _DirectoryApi extends EmbyApi {
   @override
   Future<EmbyItemPage> getFolderMediaSample(
     String folderId, {
+    FolderMediaKind kind = FolderMediaKind.all,
     bool unplayed = false,
-  }) async => folderSamples[folderId] ?? EmbyItemPage(items: const []);
+  }) async {
+    if (unplayed) {
+      return EmbyItemPage(
+        items: const [],
+        totalRecordCount: folderCounts[folderId],
+      );
+    }
+    return (kind == FolderMediaKind.photos
+            ? photoSamples
+            : folderSamples)[folderId] ??
+        const EmbyItemPage(items: []);
+  }
 
   List<int> startsFor(String parentId) => calls
       .where((call) => call.parentId == parentId)

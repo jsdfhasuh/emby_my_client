@@ -746,23 +746,26 @@ class EmbyApi {
     return _parseLibraryPage(response.data);
   }
 
-  /// Read the recursive total without downloading the whole folder. If there
-  /// is just one file, its position also gives the folder's playback progress.
+  /// The photo sample doubles as the cover. Count-only queries need no images.
   Future<EmbyItemPage> getFolderMediaSample(
     String folderId, {
+    FolderMediaKind kind = FolderMediaKind.all,
     bool unplayed = false,
   }) async {
+    final cover = kind == FolderMediaKind.photos && !unplayed;
     final response = await _request(
       () => _dio.get<dynamic>(
         '/Users/${session.userId}/Items',
         queryParameters: {
           'ParentId': folderId,
           'Recursive': true,
-          'IncludeItemTypes': 'Movie,Episode,Video,Photo',
+          'IncludeItemTypes': kind.itemTypes,
           if (unplayed) 'Filters': 'IsUnplayed',
-          if (!unplayed) 'Fields': 'RunTimeTicks',
-          'Limit': 1,
-          'EnableImages': false,
+          if (!unplayed && !cover) 'Fields': 'RunTimeTicks',
+          if (cover) 'SortBy': 'SortName',
+          if (cover) 'SortOrder': 'Ascending',
+          'Limit': cover ? 4 : 1,
+          'EnableImages': cover,
           'EnableUserData': !unplayed,
           'EnableTotalRecordCount': true,
         },

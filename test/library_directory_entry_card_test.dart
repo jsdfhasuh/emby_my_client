@@ -1,4 +1,5 @@
 import 'package:emby_my_client/images/emby_image_request.dart';
+import 'package:emby_my_client/library/library_watch_status.dart';
 import 'package:emby_my_client/models/emby_models.dart';
 import 'package:emby_my_client/ui/widgets/library_directory_entry_card.dart';
 import 'package:emby_my_client/ui/widgets/media_widgets.dart';
@@ -6,6 +7,62 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('album covers use one to four tiles without overlapping counts', (
+    tester,
+  ) async {
+    final album = _item('PhotoAlbum');
+    final summary = LibraryFolderSummary(
+      videos: LibraryWatchStatus.forFolderMedia(
+        FolderMediaKind.videos,
+        EmbyItemPage(items: [_item('Video')], totalRecordCount: 10),
+        8,
+      ),
+      photos: LibraryWatchStatus.forFolderMedia(
+        FolderMediaKind.photos,
+        EmbyItemPage(items: [_item('Photo')], totalRecordCount: 2000),
+        1720,
+      ),
+    );
+    for (var n = 1; n <= 4; n++) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 170,
+              height: 116,
+              child: LibraryDirectoryEntryCard(
+                item: album,
+                imageRequest: _image,
+                cover: List.filled(n, _image),
+                summary: summary,
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final tiles = find.byType(EmbyImage);
+      expect(tiles, findsNWidgets(n));
+      final rects = [for (var i = 0; i < n; i++) tester.getRect(tiles.at(i))];
+      for (final rect in rects) {
+        expect(rect.isEmpty, isFalse);
+        expect(rects.where(rect.overlaps), hasLength(1));
+      }
+      if (n == 4) {
+        expect(rects.map((rect) => rect.top).toSet(), hasLength(2));
+        expect(rects.map((rect) => rect.left).toSet(), hasLength(2));
+      }
+      final video = tester.getRect(find.text('8 个未看完 · 20%'));
+      final photo = tester.getRect(find.text('1720 张未查看 · 14%'));
+      expect(video.bottom, lessThanOrEqualTo(photo.top));
+      expect(
+        photo.bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('PhotoAlbum')).top),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   for (final entry in const [
     ('Folder', '目录', Icons.folder_outlined),
     ('CollectionFolder', '目录', Icons.folder_outlined),

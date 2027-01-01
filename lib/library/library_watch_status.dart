@@ -2,6 +2,17 @@ import '../models/emby_models.dart';
 
 enum LibraryWatchState { unwatched, inProgress, watched }
 
+class LibraryFolderSummary {
+  const LibraryFolderSummary({this.videos, this.photos, this.cover = const []});
+
+  final LibraryWatchStatus? videos;
+  final LibraryWatchStatus? photos;
+  final List<EmbyItem> cover;
+
+  LibraryWatchStatus? get primary => videos ?? photos;
+  LibraryWatchStatus? get secondary => videos == null ? null : photos;
+}
+
 /// File progress and folder completion use different server data.
 class LibraryWatchStatus {
   const LibraryWatchStatus._({
@@ -9,15 +20,26 @@ class LibraryWatchStatus {
     required this.isPhoto,
     this.progress,
     this.remaining,
+    this.kind = FolderMediaKind.all,
   });
 
   final LibraryWatchState state;
   final bool isPhoto;
   final double? progress;
   final int? remaining;
+  final FolderMediaKind kind;
 
-  static bool isDirectory(EmbyItem item) =>
+  // Albums stay navigable even under the unplayed video filter.
+  static bool isFilterableDirectory(EmbyItem item) =>
       item.type == 'Folder' || item.type == 'CollectionFolder';
+
+  static LibraryWatchStatus? forEntry(
+    EmbyItem item,
+    LibraryFolderSummary? summary,
+  ) {
+    if (summary != null) return summary.primary;
+    return isFilterableDirectory(item) ? forDirectory(item) : forItem(item);
+  }
 
   static LibraryWatchStatus? forDirectory(
     EmbyItem item, {
@@ -33,16 +55,44 @@ class LibraryWatchStatus {
         ? 0
         : null;
     final percentage = data.playedPercentage;
-    double? progress = remaining != 0 && percentage > 0 && percentage < 100
+    final progress = remaining != 0 && percentage > 0 && percentage < 100
         ? percentage / 100
         : null;
     if (remaining == null && progress == null) return null;
+    return _group(FolderMediaKind.all, remaining, sample, progress);
+  }
+
+  static LibraryWatchStatus? forFolderMedia(
+    FolderMediaKind kind,
+    EmbyItemPage sample,
+    int? remaining,
+  ) {
+    final total = sample.totalRecordCount;
+    if (remaining == null ||
+        remaining < 0 ||
+        total == null ||
+        total <= 0 ||
+        remaining > total ||
+        sample.items.isEmpty) {
+      return null;
+    }
+    return _group(kind, remaining, sample, null);
+  }
+
+  static LibraryWatchStatus _group(
+    FolderMediaKind kind,
+    int? remaining,
+    EmbyItemPage? sample,
+    double? progress,
+  ) {
     final total = sample?.totalRecordCount;
     if (remaining != null &&
         remaining > 0 &&
         total != null &&
         total >= remaining) {
-      if (total == 1 && sample!.items.length == 1) {
+      if (total == 1 &&
+          kind != FolderMediaKind.photos &&
+          sample!.items.length == 1) {
         progress = forItem(sample.items.single)?.progress;
       } else if (total > 1) {
         progress = (total - remaining) / total;
@@ -55,7 +105,8 @@ class LibraryWatchStatus {
           : progress == null
           ? LibraryWatchState.unwatched
           : LibraryWatchState.inProgress,
-      isPhoto: false,
+      kind: kind,
+      isPhoto: kind == FolderMediaKind.photos,
       remaining: remaining,
       progress: progress,
     );
@@ -103,10 +154,12 @@ class LibraryWatchStatus {
   }
 
   String get label => switch (remaining) {
-    0 => '已看完',
-    final count? when progress != null =>
-      '$count 项未看完 · ${(progress! * 100).round().clamp(1, 99)}%',
-    final count? => '$count 项未看完',
+    0 => switch (kind) {
+      FolderMediaKind.photos => '图片已查看',
+      FolderMediaKind.videos => '视频已看完',
+      FolderMediaKind.all => '已看完',
+    },
+    final count? => '$count $_remainingUnit$_percentage',
     null => switch (state) {
       LibraryWatchState.unwatched => isPhoto ? '未查看' : '未观看',
       LibraryWatchState.watched => isPhoto ? '已查看' : '已观看',
@@ -114,4 +167,13 @@ class LibraryWatchStatus {
         progress == null ? '观看中' : '观看中 ${(progress! * 100).round()}%',
     },
   };
+
+  String get _remainingUnit => switch (kind) {
+    FolderMediaKind.photos => '张未查看',
+    FolderMediaKind.videos => '个未看完',
+    FolderMediaKind.all => '项未看完',
+  };
+
+  String get _percentage =>
+      progress == null ? '' : ' · ${(progress! * 100).round().clamp(1, 99)}%';
 }

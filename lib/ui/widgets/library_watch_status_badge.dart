@@ -7,11 +7,13 @@ class LibraryWatchStatusOverlay extends StatelessWidget {
   const LibraryWatchStatusOverlay({
     super.key,
     required this.status,
+    this.secondary,
     required this.isFavorite,
     this.showBadge = true,
   });
 
   final LibraryWatchStatus? status;
+  final LibraryWatchStatus? secondary;
   final bool isFavorite;
   final bool showBadge;
 
@@ -45,10 +47,28 @@ class LibraryWatchStatusOverlay extends StatelessWidget {
                 right: 8,
                 child: Align(
                   alignment: Alignment.topRight,
-                  child: LibraryWatchStatusBadge(status: currentStatus),
+                  child: secondary == null
+                      ? LibraryWatchStatusBadge(status: currentStatus)
+                      : SizedBox(
+                          height: 48,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.topRight,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              spacing: 2,
+                              children: [
+                                LibraryWatchStatusBadge(status: currentStatus),
+                                LibraryWatchStatusBadge(status: secondary!),
+                              ],
+                            ),
+                          ),
+                        ),
                 ),
               ),
-            if (currentStatus?.progress case final progress?)
+            if (currentStatus?.progress case final progress?
+                when secondary == null)
               Positioned(
                 left: 0,
                 right: 0,
@@ -84,11 +104,13 @@ class LibraryWatchStatusBadge extends StatelessWidget {
       ),
       LibraryWatchState.inProgress => (
         const Color(0xED754C10),
-        Icons.timelapse,
+        status.isPhoto ? Icons.photo_outlined : Icons.timelapse,
       ),
       LibraryWatchState.watched => (
         const Color(0xED20644F),
-        status.isPhoto ? Icons.visibility_outlined : Icons.check,
+        status.isPhoto && status.remaining == null
+            ? Icons.visibility_outlined
+            : Icons.check,
       ),
     };
     return FittedBox(
@@ -133,18 +155,24 @@ class LibraryEntryCardCaption extends StatelessWidget {
     required this.subtitle,
     required this.icon,
     required this.hasTopBadge,
+    this.hasSecondBadge = false,
   });
 
   final String title;
   final String subtitle;
   final IconData icon;
   final bool hasTopBadge;
+  final bool hasSecondBadge;
 
   @override
   Widget build(BuildContext context) => Positioned(
     left: 12,
     right: 12,
-    top: hasTopBadge ? 48 : 8,
+    top: hasSecondBadge
+        ? 60
+        : hasTopBadge
+        ? 48
+        : 8,
     bottom: 10,
     child: LayoutBuilder(
       builder: (context, constraints) => Align(
@@ -166,7 +194,7 @@ class LibraryEntryCardCaption extends StatelessWidget {
                     children: [
                       Text(
                         title,
-                        maxLines: 2,
+                        maxLines: hasSecondBadge ? 1 : 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,

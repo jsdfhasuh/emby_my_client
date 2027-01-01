@@ -185,6 +185,8 @@ void main() {
     final sample = requests.singleWhere(
       (request) =>
           request.queryParameters['ParentId'] == 'folder-1' &&
+          request.queryParameters['IncludeItemTypes'] ==
+              'Movie,Episode,Video' &&
           request.queryParameters['Filters'] == null,
     );
     expect(sample.queryParameters['Recursive'], isTrue);
@@ -193,7 +195,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('library-group-folder-1')),
-        matching: find.text('3 项未看完 · 40%'),
+        matching: find.text('3 个未看完 · 40%'),
       ),
       findsOneWidget,
     );

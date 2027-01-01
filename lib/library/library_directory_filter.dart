@@ -50,7 +50,7 @@ bool libraryDirectoryItemMatches(
 }) {
   if (item.isLibraryContainer) {
     if (!hidesCompletedFolders(state, photoOnly: photoOnly) ||
-        !LibraryWatchStatus.isDirectory(item)) {
+        !LibraryWatchStatus.isFilterableDirectory(item)) {
       return true;
     }
     return LibraryWatchStatus.forDirectory(

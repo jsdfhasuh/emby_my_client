@@ -377,7 +377,16 @@ void main() {
     final requests = <RequestOptions>[];
     final api = _api((options, handler) {
       requests.add(options);
-      handler.resolve(_folderResponse(options));
+      handler.resolve(
+        _folderResponse(
+          options,
+          opened: requests.any(
+            (request) =>
+                request.queryParameters['ParentId'] == 'folder-1' &&
+                request.queryParameters['Recursive'] == false,
+          ),
+        ),
+      );
     });
 
     await tester.pumpWidget(
@@ -395,13 +404,24 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('目录 A'), findsOneWidget);
-    expect(find.text('2 项未看完 · 50%'), findsOneWidget);
-    expect(requests, hasLength(2));
-    expect(requests.last.queryParameters['Recursive'], false);
+    expect(find.text('2 个未看完 · 50%'), findsOneWidget);
+    expect(find.text('3 张未查看 · 70%'), findsOneWidget);
+    expect(requests, hasLength(6));
+    expect(requests[1].queryParameters['Recursive'], false);
     expect(
-      requests.last.queryParameters['IncludeItemTypes'],
+      requests[1].queryParameters['IncludeItemTypes'],
       'Folder,CollectionFolder,PhotoAlbum,Movie,Series,Episode,Video,Photo',
     );
+    for (final request in requests.skip(2)) {
+      final query = request.queryParameters;
+      final cover =
+          query['IncludeItemTypes'] == 'Photo' && query['Filters'] == null;
+      expect(query['Recursive'], true);
+      expect(query['ParentId'], 'folder-1');
+      expect(query['Limit'], cover ? 4 : 1);
+      expect(query['EnableImages'], cover);
+      expect(query['EnableTotalRecordCount'], true);
+    }
 
     await tester.tap(find.text('目录 A'));
     await tester.pumpAndSettle();
@@ -416,12 +436,13 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('2 项未看完 · 50%'), findsNothing);
-    expect(find.text('已看完'), findsOneWidget);
+    expect(find.text('2 个未看完 · 50%'), findsNothing);
+    expect(find.text('视频已看完'), findsOneWidget);
+    expect(find.text('图片已查看'), findsOneWidget);
     expect(requests.last.queryParameters['ParentId'], 'folder-1');
     expect(requests.last.queryParameters['Recursive'], true);
     expect(requests.last.queryParameters['Limit'], 1);
-    expect(requests.last.queryParameters, isNot(contains('Filters')));
+    expect(requests.last.queryParameters['Filters'], 'IsUnplayed');
     await tester.pumpWidget(const SizedBox.shrink());
     await api.dispose();
   });
@@ -1145,8 +1166,33 @@ Response<dynamic> _libraryResponse(RequestOptions options) => Response<dynamic>(
   },
 );
 
-Response<dynamic> _folderResponse(RequestOptions options) {
+Response<dynamic> _folderResponse(
+  RequestOptions options, {
+  required bool opened,
+}) {
   final query = options.queryParameters;
+  if (query['ParentId'] == 'folder-1' && query['Recursive'] == true) {
+    final photos = query['IncludeItemTypes'] == 'Photo';
+    if (!photos) expect(query['IncludeItemTypes'], 'Movie,Episode,Video');
+    final pending = query['Filters'] == 'IsUnplayed';
+    final total = pending
+        ? (opened
+              ? 0
+              : photos
+              ? 3
+              : 2)
+        : (photos ? 10 : 4);
+    return Response<dynamic>(
+      requestOptions: options,
+      statusCode: 200,
+      data: {
+        'TotalRecordCount': total,
+        'Items': [
+          if (total > 0) {'Id': 'sample', 'Type': photos ? 'Photo' : 'Video'},
+        ],
+      },
+    );
+  }
   final isFolderView =
       query['IncludeItemTypes'] ==
       'Folder,CollectionFolder,PhotoAlbum,Movie,Series,Episode,Video,Photo';
